@@ -1,18 +1,58 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import InvoiceTable from "./components/InvoiceTable";
 import LearnedDrawer from "./components/LearnedDrawer";
 import BulkReviewModal, { type BulkApplyPayload } from "./components/BulkReviewModal";
+import UploadZone from "./components/UploadZone";
+import StartScreen from "./components/StartScreen";
 import { buildSeedRows } from "./lib/data";
 import {
   classifyRow,
   loadMappings,
   saveMappings,
   clearMappings,
+  mergeWithLearnedMappings,
   formatILS,
   formatAmount,
   type InvoiceRow,
   type LearnedMapping,
 } from "./lib/classifier";
+import {
+  buildInvoicesFromRecords,
+  parseInvoiceFile,
+  ImportParseError,
+} from "./lib/importer";
+
+/* ---------------- שמירת dataset ---------------- */
+
+const META_KEY = "invoice_dataset_meta";
+
+interface DatasetMeta {
+  fileName: string;
+  uploadedAt: string;
+  source: "sample" | "file";
+  storageKey: string;
+  rowCount: number;
+}
+
+function loadPersistedDataset(): { rows: InvoiceRow[]; meta: DatasetMeta } | null {
+  try {
+    const rawMeta = localStorage.getItem(META_KEY);
+    if (!rawMeta) return null;
+    const meta = JSON.parse(rawMeta) as DatasetMeta;
+    if (!meta?.storageKey) return null;
+    const rawRows = localStorage.getItem(meta.storageKey);
+    if (!rawRows) return null;
+    const rows = JSON.parse(rawRows) as InvoiceRow[];
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    return { rows, meta };
+  } catch {
+    return null;
+  }
+}
+
+function storageKeyFor(fileName: string): string {
+  return `invoice_data_${fileName.replace(/[^\w.\u0590-\u05FF-]/g, "_")}`;
+}
 
 /* ---------------- טוסטים ---------------- */
 
@@ -57,16 +97,18 @@ function ToastStack({ toasts }: { toasts: Toast[] }) {
 
 export default function App() {
   const [mappings, setMappings] = useState<Record<string, LearnedMapping>>(() => loadMappings());
-  const [rows, setRows] = useState<InvoiceRow[]>(() => {
-    const m = loadMappings();
-    return buildSeedRows().map((r) => ({ ...r, ...classifyRow(r.supplierName, m) }));
-  });
+  const [persisted] = useState(loadPersistedDataset);
+  const [rows, setRows] = useState<InvoiceRow[] | null>(persisted?.rows ?? null);
+  const [datasetMeta, setDatasetMeta] = useState<DatasetMeta | null>(persisted?.meta ?? null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [armClear, setArmClear] = useState(false);
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
   const [toasts, setToasts] = useState<Toast[]>([]);
   const flashTimer = useRef<number | null>(null);
+  const armTimer = useRef<number | null>(null);
   const toastId = useRef(0);
 
   const pushToast = useCallback((kind: Toast["kind"], text: string) => {
@@ -74,7 +116,7 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, 5200);
   }, []);
 
   const flash = useCallback((ids: string[]) => {
@@ -83,28 +125,134 @@ export default function App() {
     flashTimer.current = window.setTimeout(() => setFlashIds(new Set()), 1500);
   }, []);
 
+  /* ---------- שמירה אוטומטית של ה־dataset ---------- */
+
+  useEffect(() => {
+    if (!rows || !datasetMeta) return;
+    try {
+      localStorage.setItem(datasetMeta.storageKey, JSON.stringify(rows));
+      localStorage.setItem(META_KEY, JSON.stringify({ ...datasetMeta, rowCount: rows.length }));
+    } catch {
+      /* אחסון מלא או חסום — ממשיכים בזיכרון */
+    }
+  }, [rows, datasetMeta]);
+
+  const replaceDataset = useCallback(
+    (newRows: InvoiceRow[], fileName: string, source: DatasetMeta["source"]) => {
+      const storageKey = storageKeyFor(fileName);
+      setDatasetMeta((prev) => {
+        if (prev && prev.storageKey !== storageKey) {
+          try {
+            localStorage.removeItem(prev.storageKey);
+          } catch {
+            /* noop */
+          }
+        }
+        return {
+          fileName,
+          uploadedAt: new Date().toISOString(),
+          source,
+          storageKey,
+          rowCount: newRows.length,
+        };
+      });
+      setRows(newRows);
+    },
+    [],
+  );
+
+  /* ---------- טעינת קובץ ---------- */
+
+  const handleFileUpload = useCallback(
+    async (file: File) => {
+      if (parsing) return;
+      if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
+        pushToast("warn", "סוג קובץ לא נתמך — יש להעלות CSV, XLSX או XLS בלבד");
+        return;
+      }
+      setParsing(true);
+      try {
+        const records = await parseInvoiceFile(file);
+        const { rows: built, stats } = buildInvoicesFromRecords(records, mappings);
+        if (built.length === 0) {
+          throw new ImportParseError("לא נמצאו שורות חשבוניות תקינות בקובץ");
+        }
+        replaceDataset(built, file.name, "file");
+        flash(built.map((r) => r.id));
+        const learnedPart = stats.learned > 0 ? `, ${stats.learned} ממילון הלמידה` : "";
+        const skippedPart = stats.skipped > 0 ? ` · ${stats.skipped} שורות דולגו (ללא ספק)` : "";
+        pushToast(
+          "ok",
+          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
+        );
+      } catch (e) {
+        pushToast("warn", e instanceof Error ? e.message : "שגיאה בטעינת הקובץ");
+      } finally {
+        setParsing(false);
+      }
+    },
+    [parsing, mappings, replaceDataset, flash, pushToast],
+  );
+
+  const loadSample = useCallback(() => {
+    // נתוני ההדגמה + החלת מילון הלמידה הקיים (מיפוי נלמד גובר על סיווג מקורי)
+    const merged = mergeWithLearnedMappings(buildSeedRows(), mappings);
+    replaceDataset(merged, "LIST.csv", "sample");
+    flash(merged.map((r) => r.id));
+    pushToast(
+      "ok",
+      `נטען LIST.csv · ${merged.length} חשבוניות מהדגמה${
+        Object.keys(mappings).length > 0 ? " — מילון הלמידה הוחל על הספקים המוכרים" : ""
+      }`,
+    );
+  }, [mappings, replaceDataset, flash, pushToast]);
+
+  const handleClearClick = useCallback(() => {
+    if (!armClear) {
+      setArmClear(true);
+      if (armTimer.current) window.clearTimeout(armTimer.current);
+      armTimer.current = window.setTimeout(() => setArmClear(false), 3200);
+      return;
+    }
+    if (armTimer.current) window.clearTimeout(armTimer.current);
+    setArmClear(false);
+    if (datasetMeta) {
+      try {
+        localStorage.removeItem(datasetMeta.storageKey);
+        localStorage.removeItem(META_KEY);
+      } catch {
+        /* noop */
+      }
+    }
+    setRows(null);
+    setDatasetMeta(null);
+    pushToast("warn", "הנתונים נוקו — מילון הלמידה נשמר ויוחל על הקובץ הבא");
+  }, [armClear, datasetMeta, pushToast]);
+
   /* ---------- מדדי KPI ---------- */
 
+  const safeRows = useMemo(() => rows ?? [], [rows]);
+
   const kpi = useMemo(() => {
-    const total = rows.length;
-    const classified = rows.filter((r) => r.source !== null).length;
+    const total = safeRows.length;
+    const classified = safeRows.filter((r) => r.source !== null).length;
     return {
       total,
       autoPct: total ? Math.round((classified / total) * 100) : 0,
-      redFlags: rows.filter((r) => r.confidence < 60).length,
+      redFlags: safeRows.filter((r) => r.confidence < 60).length,
       learnedCount: Object.keys(mappings).length,
-      unclassified: rows.filter((r) => !r.category).length,
-      ilsSum: rows.filter((r) => r.currency === "ILS").reduce((a, r) => a + r.totalWithVat, 0),
-      fxSum: rows.filter((r) => r.currency !== "ILS").reduce((a, r) => a + r.totalWithVat, 0),
+      unclassified: safeRows.filter((r) => !r.category).length,
+      ilsSum: safeRows.filter((r) => r.currency === "ILS").reduce((a, r) => a + r.totalWithVat, 0),
+      fxSum: safeRows.filter((r) => r.currency !== "ILS").reduce((a, r) => a + r.totalWithVat, 0),
     };
-  }, [rows, mappings]);
+  }, [safeRows, mappings]);
 
   /* ---------- לולאת הלמידה ---------- */
 
   /** שינוי ידני בטבלה → שמירה במילון + הפצה לכל חשבוניות הספק */
   const handleClassify = useCallback(
     (rowId: string, category: string, subCategory: string) => {
-      const row = rows.find((r) => r.id === rowId);
+      const row = safeRows.find((r) => r.id === rowId);
       if (!row) return;
       const supplier = row.supplierName;
 
@@ -115,9 +263,11 @@ export default function App() {
           delete next[supplier];
           saveMappings(next);
           setMappings(next);
-          const affectedIds = rows.filter((r) => r.supplierName === supplier).map((r) => r.id);
+          const affectedIds = safeRows.filter((r) => r.supplierName === supplier).map((r) => r.id);
           setRows((prev) =>
-            prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next) } : r)),
+            prev
+              ? prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next) } : r))
+              : prev,
           );
           flash(affectedIds);
           pushToast("warn", `הסיווג של "${supplier}" בוטל — החשבוניות הושבו לסיווג החוקים`);
@@ -137,18 +287,20 @@ export default function App() {
       saveMappings(next);
       setMappings(next);
 
-      const affectedIds = rows.filter((r) => r.supplierName === supplier).map((r) => r.id);
+      const affectedIds = safeRows.filter((r) => r.supplierName === supplier).map((r) => r.id);
       setRows((prev) =>
-        prev.map((r) =>
-          r.supplierName === supplier
-            ? { ...r, category, subCategory, confidence: 100, source: "Learned-Manual" }
-            : r,
-        ),
+        prev
+          ? prev.map((r) =>
+              r.supplierName === supplier
+                ? { ...r, category, subCategory, confidence: 100, source: "Learned-Manual" }
+                : r,
+            )
+          : prev,
       );
       flash(affectedIds);
       pushToast("ok", `"${supplier}" נשמר במילון הלמידה · עודכנו ${affectedIds.length} חשבוניות ל־100%`);
     },
-    [rows, mappings, flash, pushToast],
+    [safeRows, mappings, flash, pushToast],
   );
 
   /** מחיקת מיפוי מהמגירה → השבת השורות המושפעות לסיווג המקורי */
@@ -158,35 +310,39 @@ export default function App() {
       delete next[supplier];
       saveMappings(next);
       setMappings(next);
-      const affectedIds = rows.filter((r) => r.supplierName === supplier).map((r) => r.id);
+      const affectedIds = safeRows.filter((r) => r.supplierName === supplier).map((r) => r.id);
       setRows((prev) =>
-        prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next) } : r)),
+        prev
+          ? prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next) } : r))
+          : prev,
       );
       flash(affectedIds);
       pushToast("warn", `המיפוי של "${supplier}" נמחק — ${affectedIds.length} חשבוניות הושבו לסיווג המקורי`);
     },
-    [mappings, rows, flash, pushToast],
+    [mappings, safeRows, flash, pushToast],
   );
 
   /* ---------- סיווג המוני ---------- */
 
-  const bulkTargets = useMemo(() => rows.filter((r) => !r.category), [rows]);
+  const bulkTargets = useMemo(() => safeRows.filter((r) => !r.category), [safeRows]);
 
   const handleBulkApply = useCallback(
     (payload: BulkApplyPayload[]) => {
       setRows((prev) =>
-        prev.map((r) => {
-          const hit = payload.find((p) => p.rowIds.includes(r.id));
-          return hit
-            ? {
-                ...r,
-                category: hit.category,
-                subCategory: hit.subCategory,
-                confidence: hit.confidence,
-                source: hit.source,
-              }
-            : r;
-        }),
+        prev
+          ? prev.map((r) => {
+              const hit = payload.find((p) => p.rowIds.includes(r.id));
+              return hit
+                ? {
+                    ...r,
+                    category: hit.category,
+                    subCategory: hit.subCategory,
+                    confidence: hit.confidence,
+                    source: hit.source,
+                  }
+                : r;
+            })
+          : prev,
       );
       const next = { ...mappings };
       const now = new Date().toISOString();
@@ -208,14 +364,28 @@ export default function App() {
     [mappings, flash, pushToast],
   );
 
+  /** איפוס מילון הלמידה — סיווג מחדש מהחוקים, סיווגי File-Import נשמרים */
   const handleReset = useCallback(() => {
     clearMappings();
     setMappings({});
-    setRows(buildSeedRows().map((r) => ({ ...r, ...classifyRow(r.supplierName, {}) })));
-    pushToast("warn", "מילון הלמידה אופס — כל הסיווגים נגזרו מחדש מהחוקים האוטומטיים");
+    setRows((prev) =>
+      prev
+        ? prev.map((r) =>
+            r.source === "File-Import" ? r : { ...r, ...classifyRow(r.supplierName, {}) },
+          )
+        : prev,
+    );
+    pushToast("warn", "מילון הלמידה אופס — הסיווגים נגזרו מחדש (סיווגים מהקובץ המקורי נשמרו)");
   }, [pushToast]);
 
   /* ---------- רינדור ---------- */
+
+  const uploadTime = datasetMeta
+    ? new Date(datasetMeta.uploadedAt).toLocaleTimeString("he-IL", {
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
 
   return (
     <div className="min-h-screen">
@@ -246,6 +416,34 @@ export default function App() {
               קליטת קבצי חשבוניות, סיווג אוטומטי לפי חוקים, חיפוש ספקים באינטרנט ולמידה מתמשכת —
               כל עריכה נשמרת במילון ומשפרת את הסיווג הבא.
             </p>
+
+            {/* שורת הקובץ הנוכחי */}
+            {datasetMeta && rows && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-pine-700 bg-pine-900/70 px-3.5 py-1.5 text-xs text-pine-100">
+                  <span className="text-sm">📄</span>
+                  <b className="text-white" dir="ltr">{datasetMeta.fileName}</b>
+                  <span className="text-pine-500">·</span>
+                  <span className="font-display text-base leading-4 text-gold-300 tabular-nums">{rows.length}</span>
+                  שורות
+                  <span className="text-pine-500">·</span>
+                  נטען ב־{uploadTime}
+                  {datasetMeta.source === "sample" && (
+                    <span className="rounded-full bg-pine-700 px-2 py-0.5 font-bold text-pine-100">הדגמה</span>
+                  )}
+                </span>
+                <button
+                  onClick={handleClearClick}
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all duration-200 ${
+                    armClear
+                      ? "anim-badge border-bad bg-bad text-white"
+                      : "border-pine-700 bg-pine-900/70 text-pine-200 hover:border-bad/60 hover:text-[#f3b6b0]"
+                  }`}
+                >
+                  🗑️ {armClear ? "לחיצה נוספת לאישור הניקוי" : "נקה נתונים"}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="anim-rise flex flex-wrap items-center gap-2" style={{ animationDelay: "0.08s" }}>
@@ -292,92 +490,100 @@ export default function App() {
         </div>
       </header>
 
-      {/* ======= פס מדדים ======= */}
-      <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
-        <section
-          className="anim-rise relative z-10 -mt-1 grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-card shadow-card lg:grid-cols-4"
-          style={{ animationDelay: "0.1s" }}
-        >
-          {/* אחוז סיווג אוטומטי */}
-          <div className="border-b border-line px-5 py-4 lg:border-b-0 lg:border-s lg:first:border-s-0">
-            <div className="text-[11px] font-bold tracking-wide text-ink-soft">% סיווג אוטומטי</div>
-            <div key={kpi.autoPct} className="anim-pop font-display text-5xl leading-[1.05] text-pine-700 tabular-nums">
-              {kpi.autoPct}
-              <span className="text-2xl text-pine-400">%</span>
-            </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/70">
-              <div
-                className="conf-bar h-full rounded-full bg-pine-500 transition-all duration-700"
-                style={{ width: `${kpi.autoPct}%` }}
-              />
-            </div>
-            <div className="mt-1.5 text-[11px] text-ink-soft">
-              {rows.filter((r) => r.source).length} מתוך {kpi.total} חשבוניות
-            </div>
-          </div>
+      {/* ======= אזור העלאה (כאשר יש נתונים) ======= */}
+      {rows && (
+        <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
+          <UploadZone onFile={handleFileUpload} parsing={parsing} />
+        </div>
+      )}
 
-          {/* דגלים אדומים */}
-          <div className="border-b border-line border-s px-5 py-4 lg:border-b-0">
-            <div className="text-[11px] font-bold tracking-wide text-ink-soft">דגלים אדומים</div>
-            <div key={kpi.redFlags} className="anim-pop font-display text-5xl leading-[1.05] text-bad tabular-nums">
-              {kpi.redFlags}
+      {/* ======= תוכן ראשי ======= */}
+      {!rows || !datasetMeta ? (
+        <StartScreen onLoadSample={loadSample} onFile={handleFileUpload} parsing={parsing} />
+      ) : (
+        <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
+          {/* פס מדדים */}
+          <section
+            className="anim-rise relative z-10 mt-4 grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-card shadow-card lg:grid-cols-4"
+            style={{ animationDelay: "0.1s" }}
+          >
+            <div className="border-b border-line px-5 py-4 lg:border-b-0 lg:border-s lg:first:border-s-0">
+              <div className="text-[11px] font-bold tracking-wide text-ink-soft">% סיווג אוטומטי</div>
+              <div key={kpi.autoPct} className="anim-pop font-display text-5xl leading-[1.05] text-pine-700 tabular-nums">
+                {kpi.autoPct}
+                <span className="text-2xl text-pine-400">%</span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/70">
+                <div
+                  className="conf-bar h-full rounded-full bg-pine-500 transition-all duration-700"
+                  style={{ width: `${kpi.autoPct}%` }}
+                />
+              </div>
+              <div className="mt-1.5 text-[11px] text-ink-soft">
+                {safeRows.filter((r) => r.source).length} מתוך {kpi.total} חשבוניות
+              </div>
             </div>
-            <div className="mt-2 flex items-center gap-1">
-              {Array.from({ length: Math.min(kpi.redFlags, 12) }).map((_, i) => (
-                <span key={i} className="h-2 w-2 rounded-full bg-bad/70" style={{ opacity: 1 - i * 0.06 }} />
-              ))}
-              {kpi.redFlags === 0 && <span className="text-[11px] font-bold text-good">✓ הכול מסווג בביטחון גבוה</span>}
-            </div>
-            <div className="mt-1.5 text-[11px] text-ink-soft">ביטחון נמוך מ־60% · כולל חשבוניות שלא סווגו</div>
-          </div>
 
-          {/* מילון למידה */}
-          <div className="border-s border-line px-5 py-4 max-lg:border-t-0 lg:border-b-0">
-            <div className="text-[11px] font-bold tracking-wide text-ink-soft">מיפויים נלמדים</div>
-            <div key={kpi.learnedCount} className="anim-pop font-display text-5xl leading-[1.05] text-gold-600 tabular-nums">
-              {kpi.learnedCount}
+            <div className="border-b border-line border-s px-5 py-4 lg:border-b-0">
+              <div className="text-[11px] font-bold tracking-wide text-ink-soft">דגלים אדומים</div>
+              <div key={kpi.redFlags} className="anim-pop font-display text-5xl leading-[1.05] text-bad tabular-nums">
+                {kpi.redFlags}
+              </div>
+              <div className="mt-2 flex items-center gap-1">
+                {Array.from({ length: Math.min(kpi.redFlags, 12) }).map((_, i) => (
+                  <span key={i} className="h-2 w-2 rounded-full bg-bad/70" style={{ opacity: 1 - i * 0.06 }} />
+                ))}
+                {kpi.redFlags === 0 && <span className="text-[11px] font-bold text-good">✓ הכול מסווג בביטחון גבוה</span>}
+              </div>
+              <div className="mt-1.5 text-[11px] text-ink-soft">ביטחון נמוך מ־60% · כולל חשבוניות שלא סווגו</div>
             </div>
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-gold-300 bg-gold-100 px-2 py-0.5 text-[11px] font-bold text-gold-700">
-              <span>🧠</span> נשמר ב־localStorage
-            </div>
-            <div className="mt-1.5 text-[11px] text-ink-soft">ספק → קטגוריה · מוחל אוטומטית בטעינה</div>
-          </div>
 
-          {/* סה״כ הוצאות */}
-          <div className="border-s border-line px-5 py-4 max-lg:border-t-0 lg:border-b-0">
-            <div className="text-[11px] font-bold tracking-wide text-ink-soft">סה״כ הוצאות (כולל מע״מ)</div>
-            <div key={Math.round(kpi.ilsSum)} className="anim-pop font-display text-4xl leading-[1.15] text-ink tabular-nums sm:text-5xl">
-              {formatILS(kpi.ilsSum)}
+            <div className="border-s border-line px-5 py-4 max-lg:border-t-0 lg:border-b-0">
+              <div className="text-[11px] font-bold tracking-wide text-ink-soft">מיפויים נלמדים</div>
+              <div key={kpi.learnedCount} className="anim-pop font-display text-5xl leading-[1.05] text-gold-600 tabular-nums">
+                {kpi.learnedCount}
+              </div>
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-gold-300 bg-gold-100 px-2 py-0.5 text-[11px] font-bold text-gold-700">
+                <span>🧠</span> נשמר ב־localStorage
+              </div>
+              <div className="mt-1.5 text-[11px] text-ink-soft">ספק → קטגוריה · מוחל אוטומטית בטעינה</div>
             </div>
-            <div className="mt-2 text-[11px] font-bold text-ink-soft">
-              {kpi.fxSum > 0 ? (
-                <>
-                  <span className="rounded bg-pine-100 px-1.5 py-0.5 text-pine-700" dir="ltr">
-                    +{formatAmount(kpi.fxSum, "USD")}
-                  </span>{" "}
-                  במטבע זר (לא כולל בשקלים)
-                </>
-              ) : (
-                `${kpi.total} חשבוניות נקלטו ביומן`
-              )}
+
+            <div className="border-s border-line px-5 py-4 max-lg:border-t-0 lg:border-b-0">
+              <div className="text-[11px] font-bold tracking-wide text-ink-soft">סה״כ הוצאות (כולל מע״מ)</div>
+              <div key={Math.round(kpi.ilsSum)} className="anim-pop font-display text-4xl leading-[1.15] text-ink tabular-nums sm:text-5xl">
+                {formatILS(kpi.ilsSum)}
+              </div>
+              <div className="mt-2 text-[11px] font-bold text-ink-soft">
+                {kpi.fxSum > 0 ? (
+                  <>
+                    <span className="rounded bg-pine-100 px-1.5 py-0.5 text-pine-700" dir="ltr">
+                      +{formatAmount(kpi.fxSum, "USD")}
+                    </span>{" "}
+                    במטבע זר (לא כולל בשקלים)
+                  </>
+                ) : (
+                  `${kpi.total} חשבוניות נקלטו ביומן`
+                )}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* ======= טבלת החשבוניות ======= */}
-        <main className="py-5 pb-14">
-          <InvoiceTable rows={rows} flashIds={flashIds} onClassify={handleClassify} />
+          {/* טבלת החשבוניות */}
+          <main className="py-5 pb-14">
+            <InvoiceTable rows={rows} flashIds={flashIds} onClassify={handleClassify} />
 
-          <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-ink-soft">
-            <span>
-              מנוע סיווג מקומי · חוקים אוטומטיים + חיפוש אינטרנט מדומה + למידה ידנית · נתוני ההדגמה מבוססים על ספקים אמיתיים
-            </span>
-            <span className="font-bold text-pine-600">
-              מקור: Auto-Rule · Web-Lookup · Learned-Manual · Manual-Override
-            </span>
-          </footer>
-        </main>
-      </div>
+            <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-ink-soft">
+              <span>
+                מנוע סיווג מקומי · חוקים אוטומטיים + חיפוש אינטרנט מדומה + למידה ידנית + כיבוד סיווגי קובץ מקורי
+              </span>
+              <span className="font-bold text-pine-600">
+                מקור: Auto-Rule · Web-Lookup · Learned-Manual · Manual-Override · File-Import
+              </span>
+            </footer>
+          </main>
+        </div>
+      )}
 
       {/* ======= שכבות ======= */}
       <LearnedDrawer

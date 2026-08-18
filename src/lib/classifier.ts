@@ -6,7 +6,8 @@ export type ClassificationSource =
   | "Auto-Rule"
   | "Web-Lookup"
   | "Learned-Manual"
-  | "Manual-Override";
+  | "Manual-Override"
+  | "File-Import";
 
 export interface Classification {
   category: string;
@@ -562,6 +563,40 @@ export function classifyRow(
   return autoClassify(supplier) ?? { ...UNCLASSIFIED };
 }
 
+/**
+ * סיווג שורה קיימת: אם כבר יש לה קטגוריה (למשל File-Import) — מחזירים אותה כפי שהיא.
+ * רק שורות ללא קטגוריה עוברות דרך מילון הלמידה והחוקים האוטומטיים.
+ */
+export function classifyInvoice(
+  row: InvoiceRow,
+  mappings: Record<string, LearnedMapping>,
+): InvoiceRow {
+  if (row.category) return row;
+  return { ...row, ...classifyRow(row.supplierName, mappings) };
+}
+
+/**
+ * איחוד חשבוניות עם מילון הלמידה:
+ * ספק שקיים במילון → המיפוי הנלמד גובר על הסיווג האוטומטי (אך לא על File-Import).
+ */
+export function mergeWithLearnedMappings(
+  invoices: InvoiceRow[],
+  learnedMappings: Record<string, LearnedMapping>,
+): InvoiceRow[] {
+  return invoices.map((row) => {
+    if (row.source === "File-Import") return row;
+    const learned = learnedMappings[row.supplierName];
+    if (!learned) return row;
+    return {
+      ...row,
+      category: learned.category,
+      subCategory: learned.subCategory,
+      confidence: learned.source === "Web-Lookup" ? 92 : 100,
+      source: learned.source,
+    };
+  });
+}
+
 // ---------------- חיפוש אינטרנט מדומה ----------------
 
 export function mockWebSearch(supplier: string): Promise<WebResult> {
@@ -610,6 +645,11 @@ export const SOURCE_META: Record<
     label: "עקיפה ידנית",
     chip: "bg-[#f4e5dd] text-[#8a4a22] border-[#e0c1ae]",
     dot: "bg-[#c06a35]",
+  },
+  "File-Import": {
+    label: "מהקובץ המקורי",
+    chip: "bg-[#eae7dd] text-[#5d5748] border-[#d5d0bf]",
+    dot: "bg-[#8a826c]",
   },
 };
 
