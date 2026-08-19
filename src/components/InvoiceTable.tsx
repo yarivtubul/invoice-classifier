@@ -286,11 +286,9 @@ export default function InvoiceTable({
                   style={{ animationDelay: `${Math.min(idx * 22, 500)}ms` }}
                 >
                   <td className="whitespace-nowrap px-4 py-2.5 text-right align-top" style={{ minWidth: 100 }}>
-                    {r.invoiceDate ? (
-                      <span className="text-base font-medium text-gray-900">{formatDate(r.invoiceDate)}</span>
-                    ) : (
-                      <span className="text-base font-medium text-gray-400">—</span>
-                    )}
+                    <span className={`text-base font-medium ${r.invoiceDate ? "text-gray-900" : "text-gray-400"}`}>
+                      {formatDate(r.invoiceDate)}
+                    </span>
                   </td>
                   <td className="px-4 py-2.5 align-top">
                     {r.clientName ? (

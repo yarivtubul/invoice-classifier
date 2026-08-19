@@ -71,10 +71,13 @@ const emptyRecord = (): RawInvoiceRecord => ({
 /* ---------------- זיהוי כותרות עמודות ---------------- */
 
 // נרמול: רווחים, נקודות, סוגריים, גרשיים וכו' — כדי ש"ע.מ. (ספק)" ו"סכום כולל מע״מ" יזוהו
-const norm = (s: string) =>
-  s.replace(/[\s\u00a0().'"״׳`.,\-–_]/g, "").toLowerCase();
+// קיפול אותיות סופיות (ך→כ, ם→מ…) — כדי ש"תאריך חשבונית" יזוהה גם אם נכתב "תאריכחשבונית"
+const foldFinal = (s: string) =>
+  s.replace(/ך/g, "כ").replace(/ם/g, "מ").replace(/ן/g, "נ").replace(/ף/g, "פ").replace(/ץ/g, "צ");
 
-const HEADER_ALIASES: Record<string, keyof RawInvoiceRecord> = {
+const norm = (s: string) => foldFinal(s.replace(/[\s\u00a0().'"״׳`.,\-–_]/g, "")).toLowerCase();
+
+const RAW_HEADER_ALIASES: Record<string, keyof RawInvoiceRecord> = {
   "מספרקובץ": "fileNumber",
   "תאריכקבלתהקובץ": "receivedDate",
   "תאריכקבלה": "receivedDate",
@@ -127,7 +130,16 @@ const HEADER_ALIASES: Record<string, keyof RawInvoiceRecord> = {
   "תתקטגוריה": "existingSub",
   "קטגוריתמשנה": "existingSub",
   "subcategory": "existingSub",
+  // וריאנטים נוספים של עמודת תאריך החשבונית
+  "תאריכהחשבונית": "invoiceDate",
+  "תאריך": "invoiceDate",
+  "date": "invoiceDate",
 };
+
+// טבלת חיפוש מנורמלת — האותיות הסופיות מקופלות גם במפתחות וגם בכותרות הנכנסות
+const HEADER_ALIASES: Record<string, keyof RawInvoiceRecord> = Object.fromEntries(
+  Object.entries(RAW_HEADER_ALIASES).map(([k, v]) => [norm(k), v]),
+) as Record<string, keyof RawInvoiceRecord>;
 
 function cellToString(v: unknown): string {
   if (v === null || v === undefined) return "";

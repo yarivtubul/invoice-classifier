@@ -48,6 +48,26 @@ function loadPersistedDataset(): { rows: InvoiceRow[]; meta: DatasetMeta } | nul
     if (!rawRows) return null;
     const rows = JSON.parse(rawRows) as InvoiceRow[];
     if (!Array.isArray(rows) || rows.length === 0) return null;
+
+    // ריפוי עצמי לנתוני ההדגמה: בונים מחדש מה־seed (תאריכים תקינים) ושומרים סיווגי משתמש לפי id
+    if (meta.source === "sample") {
+      const fresh = buildSeedRows();
+      const prevById = new Map(rows.map((r) => [r.id, r]));
+      const merged = fresh.map((r) => {
+        const prev = prevById.get(r.id);
+        return prev
+          ? {
+              ...r,
+              category: prev.category,
+              subCategory: prev.subCategory,
+              confidence: prev.confidence,
+              source: prev.source,
+            }
+          : r;
+      });
+      return { rows: merged, meta };
+    }
+
     return { rows, meta };
   } catch {
     return null;
@@ -183,6 +203,8 @@ export default function App() {
       try {
         const records = await parseInvoiceFile(file);
         const { rows: built, stats } = buildInvoicesFromRecords(records, mappings);
+        // לוג זמני לאימות — בודק שעמודת "תאריך חשבונית" נקלטה כראוי (invoiceDate)
+        console.log("[invoice-import] first invoice:", built[0]);
         if (built.length === 0) {
           throw new ImportParseError("לא נמצאו שורות חשבוניות תקינות בקובץ");
         }

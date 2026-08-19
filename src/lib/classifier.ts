@@ -770,8 +770,21 @@ export function formatAmount(value: number, currency: string): string {
   );
 }
 
-export function formatDate(iso: string): string {
-  const d = new Date(iso + "T00:00:00");
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric" });
+/** המרה להצגה DD.MM.YYYY — ריק מחזיר "—", ערך לא תקין מוחזר כפי שהוא */
+export function formatDate(dateStr: string): string {
+  if (!dateStr || !String(dateStr).trim()) return "—";
+  const s = String(dateStr).trim();
+
+  // כבר בפורמט יום/חודש/שנה — רק מנרמלים ריפוד אפסים
+  const dmy = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
+  if (dmy) {
+    const yy = dmy[3].length === 2 ? "20" + dmy[3] : dmy[3];
+    return `${dmy[1].padStart(2, "0")}.${dmy[2].padStart(2, "0")}.${yy}`;
+  }
+
+  // ISO עם זמן ("2026-01-05T00:00:00") — לוקחים רק את חלק התאריך, בלי הסטת אזור זמן
+  const dateOnly = s.includes("T") ? s.slice(0, s.indexOf("T")) : s;
+  const d = new Date(dateOnly + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return s; // ערך לא תקין — מציגים כפי שהופיע בקובץ
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
 }
