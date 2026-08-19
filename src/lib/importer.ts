@@ -24,6 +24,7 @@ export interface ImportStats {
   learned: number;
   auto: number;
   vat: number;
+  fileHint: number;
   unclassified: number;
   skipped: number;
 }
@@ -336,6 +337,7 @@ export function buildInvoicesFromRecords(
     learned: 0,
     auto: 0,
     vat: 0,
+    fileHint: 0,
     unclassified: 0,
     skipped: 0,
   };
@@ -363,10 +365,11 @@ export function buildInvoicesFromRecords(
       };
       stats.fromFile += 1;
     } else {
-      classification = classifyRow(supplier, mappings, cleanVat);
+      classification = classifyRow(supplier, mappings, cleanVat, rec.fileName);
       if (classification.source === null) stats.unclassified += 1;
       else if (classification.source === "Auto-Rule") stats.auto += 1;
       else if (classification.source === "VAT-Registry") stats.vat += 1;
+      else if (classification.source === "File-Name") stats.fileHint += 1;
       else stats.learned += 1;
     }
 

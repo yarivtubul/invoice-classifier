@@ -220,10 +220,11 @@ export default function App() {
         flash(built.map((r) => r.id));
         const learnedPart = stats.learned > 0 ? `, ${stats.learned} ממילון הלמידה` : "";
         const vatPart = stats.vat > 0 ? `, ${stats.vat} זוהו לפי ע.מ.` : "";
+        const fileHintPart = stats.fileHint > 0 ? `, ${stats.fileHint} לפי שם הקובץ` : "";
         const skippedPart = stats.skipped > 0 ? ` · ${stats.skipped} שורות דולגו (ללא ספק)` : "";
         pushToast(
           "ok",
-          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart}${vatPart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
+          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart}${vatPart}${fileHintPart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
         );
       } catch (e) {
         pushToast("warn", e instanceof Error ? e.message : "שגיאה בטעינת הקובץ");
@@ -327,7 +328,9 @@ export default function App() {
           setRows((prev) =>
             prev
               ? prev.map((r) =>
-                  r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next, vatOf(r)) } : r,
+                  r.supplierName === supplier
+                    ? { ...r, ...classifyRow(supplier, next, vatOf(r), r.fileName) }
+                    : r,
                 )
               : prev,
           );
@@ -375,7 +378,9 @@ export default function App() {
       const affectedIds = safeRows.filter((r) => r.supplierName === supplier).map((r) => r.id);
       setRows((prev) =>
         prev
-          ? prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next, vatOf(r)) } : r))
+          ? prev.map((r) =>
+              r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next, vatOf(r), r.fileName) } : r,
+            )
           : prev,
       );
       flash(affectedIds);
@@ -556,7 +561,9 @@ export default function App() {
     setRows((prev) =>
       prev
         ? prev.map((r) =>
-            isUserTouchedSource(r.source) ? r : { ...r, ...classifyRow(r.supplierName, {}, vatOf(r)) },
+            isUserTouchedSource(r.source)
+              ? r
+              : { ...r, ...classifyRow(r.supplierName, {}, vatOf(r), r.fileName) },
           )
         : prev,
     );
@@ -785,7 +792,7 @@ export default function App() {
                 מנוע סיווג מקומי · חוקים אוטומטיים + חיפוש אינטרנט מדומה + למידה ידנית + כיבוד סיווגי קובץ מקורי
               </span>
               <span className="font-bold text-pine-600">
-                מקור: VAT-Registry · Auto-Rule · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import
+                מקור: VAT-Registry · Auto-Rule · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import · File-Name
               </span>
             </footer>
           </main>

@@ -11,6 +11,7 @@ import {
   type InvoiceRow,
 } from "../lib/classifier";
 import { classifyByVatId } from "../lib/vatMatcher";
+import { classifyByFileName } from "../lib/fileClassifier";
 
 /* ---------- אייקונים ---------- */
 
@@ -66,6 +67,15 @@ function SourceIcon({ source }: { source: ClassificationSource }) {
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z" />
           <path d="M14 3v5h5M12 11v6m0-6-2.5 2.5M12 11l2.5 2.5" />
+        </svg>
+      );
+    case "File-Name":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z" />
+          <path d="M14 3v5h5" />
+          <path d="m11.5 10-2.8 6M10.3 14.2h2.4" />
+          <circle cx="14.5" cy="14.2" r="0.4" fill="currentColor" />
         </svg>
       );
   }
@@ -418,12 +428,32 @@ export default function InvoiceTable({
                   <td className="px-4 py-2.5 align-top">
                     <ConfidenceCell value={r.confidence} />
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2.5 align-top">
+                  <td className="px-4 py-2.5 align-top">
                     {r.source ? (
-                      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${SOURCE_META[r.source].chip}`}>
-                        <SourceIcon source={r.source} />
-                        {SOURCE_META[r.source].label}
-                      </span>
+                      <div>
+                        <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold ${SOURCE_META[r.source].chip}`}>
+                          <SourceIcon source={r.source} />
+                          {SOURCE_META[r.source].label}
+                        </span>
+                        {r.source === "File-Name" && (() => {
+                          const kw = classifyByFileName(r.fileName)?.matchedKeywords ?? [];
+                          return kw.length > 0 ? (
+                            <div
+                              className="mt-1 flex max-w-40 flex-wrap gap-1"
+                              title={`מילות מפתח שנמצאו בשם הקובץ: ${kw.join(", ")}`}
+                            >
+                              {kw.slice(0, 3).map((k) => (
+                                <span key={k} className="rounded bg-[#d5ebe7] px-1.5 py-0.5 text-[10px] font-bold text-[#1f5e57]">
+                                  {k}
+                                </span>
+                              ))}
+                              {kw.length > 3 && (
+                                <span className="text-[10px] font-bold text-[#37857a]">+{kw.length - 3}</span>
+                              )}
+                            </div>
+                          ) : null;
+                        })()}
+                      </div>
                     ) : (
                       <span className="text-[11px] font-bold text-ink-soft/60">ממתין לסיווג…</span>
                     )}

@@ -3,6 +3,7 @@
 // ============================================================
 
 import { classifyByVatId, normalizeVatId } from "./vatMatcher";
+import { classifyByFileName } from "./fileClassifier";
 
 export type ClassificationSource =
   | "Auto-Rule"
@@ -12,6 +13,7 @@ export type ClassificationSource =
   | "Learned-Web"
   | "Manual-Override"
   | "File-Import"
+  | "File-Name"
   | "VAT-Registry";
 
 export interface Classification {
@@ -87,6 +89,9 @@ export const CATEGORIES: Record<string, string[]> = {
     "מים ושתייה",
     "מזון ובריאות",
     "מזון וצריכה",
+    "חשמל ומים",
+    "ארנונה ואגרות",
+    "שכירות",
     "אביזרים וטקסטיל",
     "ספרות והדפסה",
     "מנויים ומדיה",
@@ -100,7 +105,7 @@ export const CATEGORIES: Record<string, string[]> = {
   "ציוד משרדי": ["מחשבים וציוד", "אלקטרוניקה", "תאורה ועיצוב"],
   תקשורת: ["סלולר ואינטרנט"],
   תוכנה: ["AI/SaaS", "תוכנה עסקית", "שרתים ואחסון"],
-  בריאות: ["טיפול פסיכולוגי", "שירותים רפואיים"],
+  בריאות: ["טיפול פסיכולוגי", "שירותים רפואיים", "תרופות ובריאות"],
   ביטוח: ["ביטוח רכב", "ביטוח כללי"],
   תרומות: ["מוסדות תורה", "עמותות וסיוע"],
 };
@@ -608,6 +613,7 @@ export function classifyRow(
   supplier: string,
   mappings: Record<string, LearnedMapping>,
   vatId?: string,
+  fileName?: string,
 ): Classification {
   const learned = resolveLearned(supplier, mappings, vatId);
   if (learned) {
@@ -622,7 +628,19 @@ export function classifyRow(
   if (vatHit) {
     return { category: vatHit.cat, subCategory: vatHit.sub, confidence: 97, source: "VAT-Registry" };
   }
-  return autoClassify(supplier) ?? { ...UNCLASSIFIED };
+  const auto = autoClassify(supplier);
+  if (auto) return auto;
+  // רמז אחרון: מילות מפתח בשם הקובץ המקורי
+  const fileHint = fileName ? classifyByFileName(fileName) : null;
+  if (fileHint) {
+    return {
+      category: fileHint.category,
+      subCategory: fileHint.subCategory,
+      confidence: fileHint.confidence,
+      source: "File-Name",
+    };
+  }
+  return { ...UNCLASSIFIED };
 }
 
 /** איתור מיפוי נלמד: לפי שם הספק, ואם לא נמצא — לפי השם הקנוני שמזוהה דרך ע.מ. */
@@ -650,7 +668,7 @@ export function classifyInvoice(
   if (row.category) return row;
   // תאימות לאחור: שורות ישנות ללא vatId — מנרמלים מהשדה הגולמי
   const vid = row.vatId || normalizeVatId(row.supplierVatId);
-  return { ...row, vatId: vid, ...classifyRow(row.supplierName, mappings, vid) };
+  return { ...row, vatId: vid, ...classifyRow(row.supplierName, mappings, vid, row.fileName) };
 }
 
 /**
@@ -767,6 +785,11 @@ export const SOURCE_META: Record<
     label: "מרשם ע.מ.",
     chip: "bg-[#eae6f3] text-[#5b4678] border-[#cdc3e0]",
     dot: "bg-[#7a5fa0]",
+  },
+  "File-Name": {
+    label: "שם הקובץ",
+    chip: "bg-[#e0f0ee] text-[#1f5e57] border-[#b3d8d2]",
+    dot: "bg-[#37857a]",
   },
 };
 
