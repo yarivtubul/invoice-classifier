@@ -40,6 +40,8 @@ function SourceIcon({ source }: { source: ClassificationSource }) {
       );
     case "Learned-Manual":
       return <span className="text-[13px] leading-none">🧠</span>;
+    case "Learned-Manual-Updated":
+      return <span className="text-[13px] leading-none">✏️</span>;
     case "Learned-Web":
       return <span className="text-[13px] leading-none">🌐</span>;
     case "Manual-Override":
@@ -119,7 +121,11 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
       review: rows.filter((r) => r.confidence > 0 && r.confidence < 60).length,
       solid: rows.filter((r) => r.confidence >= 90).length,
       learned: rows.filter(
-        (r) => r.source === "Learned-Manual" || r.source === "Learned-Web" || r.source === "Manual-Override",
+        (r) =>
+          r.source === "Learned-Manual" ||
+          r.source === "Learned-Manual-Updated" ||
+          r.source === "Learned-Web" ||
+          r.source === "Manual-Override",
       ).length,
     }),
     [rows],
@@ -213,7 +219,10 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
           </thead>
           <tbody>
             {visible.map((r, idx) => {
-              const learned = r.source === "Learned-Manual" || r.source === "Learned-Web";
+              const learned =
+                r.source === "Learned-Manual" ||
+                r.source === "Learned-Web" ||
+                r.source === "Learned-Manual-Updated";
               const unclassified = !r.category;
               return (
                 <tr
@@ -234,15 +243,20 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
                           {r.supplierName}
                           {learned && (
                             <span
-                              title={
-                                r.source === "Learned-Web"
-                                  ? "הספק נלמד מחיפוש אינטרנט ונשמר במילון"
+                            title={
+                              r.source === "Learned-Web"
+                                ? "הספק נלמד מחיפוש אינטרנט ונשמר במילון"
+                                : r.source === "Learned-Manual-Updated"
+                                  ? "הספק עודכן מעריכה במילון הלמידה"
                                   : "הספק נלמד ידנית ונשמר במילון"
-                              }
-                              className="ms-1.5 inline-flex translate-y-[-1px] items-center rounded-full border border-gold-400 bg-gold-100 px-1.5 pb-0.5 font-display text-sm leading-4 text-gold-700"
-                            >
-                              {r.source === "Learned-Web" ? "🌐 נלמד מהרשת" : "🧠 נלמד"}
-                            </span>
+                            }
+                            className="ms-1.5 inline-flex translate-y-[-1px] items-center rounded-full border border-gold-400 bg-gold-100 px-1.5 pb-0.5 font-display text-sm leading-4 text-gold-700"
+                          >
+                            {r.source === "Learned-Web"
+                              ? "🌐 נלמד מהרשת"
+                              : r.source === "Learned-Manual-Updated"
+                                ? "✏️ עודכן מהמילון"
+                                : "🧠 נלמד"}                            </span>
                           )}
                         </div>
                         <div className="mt-0.5 max-w-[300px] truncate text-[11px] text-ink-soft" title={`${r.fileName} · ${r.emailSubject}`}>

@@ -252,6 +252,15 @@ export default function App() {
     };
   }, [safeRows, mappings]);
 
+  /** מספר השורות בטבלה לכל ספק — לאישור שינויי מילון רחבים במגירה */
+  const supplierCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    safeRows.forEach((r) => {
+      counts[r.supplierName] = (counts[r.supplierName] ?? 0) + 1;
+    });
+    return counts;
+  }, [safeRows]);
+
   /* ---------- לולאת הלמידה ---------- */
 
   /** שינוי ידני בטבלה → שמירה במילון + הפצה לכל חשבוניות הספק */
@@ -323,6 +332,36 @@ export default function App() {
       );
       flash(affectedIds);
       pushToast("warn", `המיפוי של "${supplier}" נמחק — ${affectedIds.length} חשבוניות הושבו לסיווג המקורי`);
+    },
+    [mappings, safeRows, flash, pushToast],
+  );
+
+  /** עריכת מיפוי מהמגירה → עדכון localStorage + הפצה מיידית לכל חשבוניות הספק */
+  const handleMappingUpdated = useCallback(
+    (supplier: string, category: string, subCategory: string) => {
+      const mapping: LearnedMapping = {
+        category,
+        subCategory,
+        source: "Learned-Manual-Updated",
+        updatedAt: new Date().toISOString(),
+      };
+      const next = { ...mappings, [supplier]: mapping };
+      saveMappings(next);
+      setMappings(next);
+
+      const affected = safeRows.filter((r) => r.supplierName === supplier);
+      const affectedIds = affected.map((r) => r.id);
+      setRows((prev) =>
+        prev
+          ? prev.map((r) =>
+              r.supplierName === supplier
+                ? { ...r, category, subCategory, confidence: 100, source: "Learned-Manual-Updated" }
+                : r,
+            )
+          : prev,
+      );
+      flash(affectedIds);
+      pushToast("ok", `המיפוי עודכן והוחל על ${affected.length} שורות`);
     },
     [mappings, safeRows, flash, pushToast],
   );
@@ -666,7 +705,7 @@ export default function App() {
                 מנוע סיווג מקומי · חוקים אוטומטיים + חיפוש אינטרנט מדומה + למידה ידנית + כיבוד סיווגי קובץ מקורי
               </span>
               <span className="font-bold text-pine-600">
-                מקור: Auto-Rule · Web-Lookup · Learned-Manual · Learned-Web · Manual-Override · File-Import
+                מקור: Auto-Rule · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import
               </span>
             </footer>
           </main>
@@ -688,8 +727,10 @@ export default function App() {
       <LearnedDrawer
         open={drawerOpen}
         mappings={mappings}
+        supplierCounts={supplierCounts}
         onClose={() => setDrawerOpen(false)}
         onDelete={handleDeleteMapping}
+        onMappingUpdated={handleMappingUpdated}
       />
 
       {bulkOpen && (

@@ -6,6 +6,7 @@ export type ClassificationSource =
   | "Auto-Rule"
   | "Web-Lookup"
   | "Learned-Manual"
+  | "Learned-Manual-Updated"
   | "Learned-Web"
   | "Manual-Override"
   | "File-Import";
@@ -706,6 +707,11 @@ export const SOURCE_META: Record<
     label: "נלמד ידנית",
     chip: "bg-gold-100 text-gold-700 border-gold-300",
     dot: "bg-gold-500",
+  },
+  "Learned-Manual-Updated": {
+    label: "עודכן מהמילון",
+    chip: "bg-[#f5ead0] text-[#7a5a12] border-[#e3cf9a]",
+    dot: "bg-[#b8860b]",
   },
   "Manual-Override": {
     label: "עקיפה ידנית",
