@@ -22,6 +22,15 @@ function IconSearch({ className = "w-4 h-4" }: { className?: string }) {
   );
 }
 
+function IconUser({ className = "w-3.5 h-3.5" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20.5c0-3.8 3.4-6 7.5-6s7.5 2.2 7.5 6" />
+    </svg>
+  );
+}
+
 function SourceIcon({ source }: { source: ClassificationSource }) {
   const cls = "w-3.5 h-3.5";
   switch (source) {
@@ -98,6 +107,9 @@ interface Props {
   searchingId: string | null;
   onClassify: (rowId: string, category: string, subCategory: string) => void;
   onSearch: (row: InvoiceRow) => void;
+  clients: string[];
+  clientFilter: string;
+  onClientFilterChange: (client: string) => void;
 }
 
 type Filter = "all" | "unclassified" | "review" | "solid" | "learned";
@@ -110,7 +122,16 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "learned", label: "ממילון הלמידה" },
 ];
 
-export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, onSearch }: Props) {
+export default function InvoiceTable({
+  rows,
+  flashIds,
+  searchingId,
+  onClassify,
+  onSearch,
+  clients,
+  clientFilter,
+  onClientFilterChange,
+}: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -133,7 +154,9 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const effClient = clientFilter !== "all" && clients.includes(clientFilter) ? clientFilter : "all";
     return rows.filter((r) => {
+      if (effClient !== "all" && r.clientName !== effClient) return false;
       switch (filter) {
         case "unclassified":
           if (r.category) return false;
@@ -145,12 +168,19 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
           if (r.confidence < 90) return false;
           break;
         case "learned":
-          if (r.source !== "Learned-Manual" && r.source !== "Manual-Override") return false;
+          if (
+            r.source !== "Learned-Manual" &&
+            r.source !== "Learned-Manual-Updated" &&
+            r.source !== "Learned-Web" &&
+            r.source !== "Manual-Override"
+          )
+            return false;
           break;
       }
       if (!q) return true;
       return (
         r.supplierName.toLowerCase().includes(q) ||
+        r.clientName.toLowerCase().includes(q) ||
         r.invoiceNumber.toLowerCase().includes(q) ||
         r.fileName.toLowerCase().includes(q) ||
         r.emailSubject.toLowerCase().includes(q) ||
@@ -158,7 +188,7 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
         r.subCategory.includes(q)
       );
     });
-  }, [rows, query, filter]);
+  }, [rows, query, filter, clientFilter, clients]);
 
   const subsFor = (category: string) => CATEGORIES[category] ?? [];
 
@@ -173,10 +203,32 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="חיפוש ספק, חשבונית, קובץ…"
+            placeholder="חיפוש ספק, לקוח, חשבונית, קובץ…"
             className="w-full rounded-md border border-line bg-card py-2 pr-9 pl-3 text-sm outline-none transition focus:border-pine-400 focus:ring-2 focus:ring-pine-200"
           />
         </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1 text-[11px] font-bold text-ink-soft">
+              <IconUser className="w-3.5 h-3.5 text-gold-600" />
+              לקוח:
+            </span>
+            <select
+              value={clientFilter}
+              onChange={(e) => onClientFilterChange(e.target.value)}
+              className={`ledger-select max-w-44 rounded-md border bg-card py-1.5 pr-2 pl-6 text-xs font-bold outline-none transition focus:border-pine-400 focus:ring-2 focus:ring-pine-200 ${
+                clientFilter !== "all" ? "border-gold-500 text-gold-700" : "border-line text-ink"
+              }`}
+            >
+              <option value="all">הכול</option>
+              {clients.map((c) => (
+                <option key={c} value={c} className="text-ink">
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="hidden h-4 w-px bg-line sm:block" />
         <div className="flex flex-wrap items-center gap-1.5">
           {FILTERS.map((f) => {
             const active = filter === f.key;
@@ -198,18 +250,19 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
             );
           })}
         </div>
+        </div>
       </div>
 
       {/* הטבלה */}
       <div className="thin-scroll overflow-x-auto">
-        <table className="w-full min-w-[980px] border-collapse text-sm">
+        <table className="w-full min-w-[1100px] border-collapse text-sm">
           <thead>
             <tr className="sticky top-0 z-10 bg-pine-900 text-pine-100">
-              {["תאריך קבלה", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
+              {["תאריך קבלה", "לקוח", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
                 <th
                   key={h}
                   className={`whitespace-nowrap px-4 py-3 text-xs font-bold tracking-wide ${
-                    i === 3 ? "text-left" : "text-right"
+                    i === 4 ? "text-left" : "text-right"
                   }`}
                 >
                   {h}
@@ -235,6 +288,21 @@ export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, 
                   <td className="whitespace-nowrap px-4 py-2.5 align-top">
                     <div className="font-bold">{formatDate(r.receivedDate)}</div>
                     <div className="text-[11px] text-ink-soft">חשבונית: {formatDate(r.invoiceDate)}</div>
+                  </td>
+                  <td className="px-4 py-2.5 align-top">
+                    {r.clientName ? (
+                      <div className="flex max-w-[150px] items-center gap-1.5 rounded-md bg-gold-100/50 px-2 py-1">
+                        <IconUser className="w-3.5 h-3.5 shrink-0 text-gold-600" />
+                        <span
+                          className="truncate text-[13px] font-semibold text-ink"
+                          title={r.clientName.length > 20 ? r.clientName : undefined}
+                        >
+                          {r.clientName}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-ink-soft/60">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 align-top">
                     <div className="flex items-start gap-1.5">

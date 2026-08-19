@@ -108,6 +108,7 @@ export default function App() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [clientFilter, setClientFilter] = useState<string>("all");
   const [searchRow, setSearchRow] = useState<InvoiceRow | null>(null);
   const [searchingId, setSearchingId] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -254,6 +255,17 @@ export default function App() {
       fxSum: safeRows.filter((r) => r.currency !== "ILS").reduce((a, r) => a + r.totalWithVat, 0),
     };
   }, [safeRows, mappings]);
+
+  /** רשימת לקוחות ייחודית לסינון */
+  const clients = useMemo(
+    () => Array.from(new Set(safeRows.map((r) => r.clientName).filter(Boolean))).sort((a, b) => a.localeCompare(b, "he")),
+    [safeRows],
+  );
+
+  // איפוס מסנן הלקוח כשנטען dataset אחר
+  useEffect(() => {
+    setClientFilter("all");
+  }, [datasetMeta?.storageKey]);
 
   /** מספר השורות בטבלה לכל ספק — לאישור שינויי מילון רחבים במגירה */
   const supplierCounts = useMemo(() => {
@@ -730,6 +742,9 @@ export default function App() {
               searchingId={searchingId}
               onClassify={handleClassify}
               onSearch={handleSearch}
+              clients={clients}
+              clientFilter={clientFilter}
+              onClientFilterChange={setClientFilter}
             />
 
             <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-ink-soft">
