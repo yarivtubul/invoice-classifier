@@ -258,7 +258,7 @@ export default function InvoiceTable({
         <table className="w-full min-w-[1100px] border-collapse text-sm">
           <thead>
             <tr className="sticky top-0 z-10 bg-pine-900 text-pine-100">
-              {["תאריך קבלה", "לקוח", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
+              {["תאריך חשבונית", "לקוח", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
                 <th
                   key={h}
                   className={`whitespace-nowrap px-4 py-3 text-xs font-bold tracking-wide ${
@@ -285,9 +285,12 @@ export default function InvoiceTable({
                   } ${unclassified ? "bg-[#fdf3f0]" : idx % 2 === 1 ? "bg-pine-50/40" : "bg-card"}`}
                   style={{ animationDelay: `${Math.min(idx * 22, 500)}ms` }}
                 >
-                  <td className="whitespace-nowrap px-4 py-2.5 align-top">
-                    <div className="font-bold">{formatDate(r.receivedDate)}</div>
-                    <div className="text-[11px] text-ink-soft">חשבונית: {formatDate(r.invoiceDate)}</div>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right align-top" style={{ minWidth: 100 }}>
+                    {r.invoiceDate ? (
+                      <span className="text-base font-medium text-gray-900">{formatDate(r.invoiceDate)}</span>
+                    ) : (
+                      <span className="text-base font-medium text-gray-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 align-top">
                     {r.clientName ? (
