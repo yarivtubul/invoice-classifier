@@ -4,8 +4,10 @@ import InvoiceTable from "./components/InvoiceTable";
 import LearnedDrawer from "./components/LearnedDrawer";
 import BulkReviewModal, { type BulkApplyPayload } from "./components/BulkReviewModal";
 import WebSearchModal, { type WebApplyPayload } from "./components/WebSearchModal";
+import ExportModal from "./components/ExportModal";
 import UploadZone from "./components/UploadZone";
 import StartScreen from "./components/StartScreen";
+import { exportInvoicesToExcel, type ExportOptions } from "./lib/export";
 import { buildSeedRows } from "./lib/data";
 import {
   classifyRow,
@@ -105,6 +107,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [searchRow, setSearchRow] = useState<InvoiceRow | null>(null);
   const [searchingId, setSearchingId] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -366,6 +369,22 @@ export default function App() {
     [mappings, safeRows, flash, pushToast],
   );
 
+  /* ---------- ייצוא לאקסל ---------- */
+
+  const handleExport = useCallback(
+    async (opts: ExportOptions) => {
+      if (!rows || rows.length === 0) return;
+      try {
+        const res = await exportInvoicesToExcel(rows, opts);
+        setExportOpen(false);
+        pushToast("ok", `יוצאו ${res.rowCount} חשבוניות לקובץ ${res.fileName}`);
+      } catch {
+        pushToast("warn", "הייצוא נכשל — נסו שנית");
+      }
+    },
+    [rows, pushToast],
+  );
+
   /* ---------- סיווג המוני ---------- */
 
   const bulkTargets = useMemo(() => safeRows.filter((r) => !r.category), [safeRows]);
@@ -601,6 +620,19 @@ export default function App() {
               </span>
             </button>
             <button
+              onClick={() => setExportOpen(true)}
+              disabled={!rows || rows.length === 0}
+              title={
+                !rows || rows.length === 0
+                  ? "אין נתונים לייצוא — טענו קובץ תחילה"
+                  : "ייצוא החשבוניות המסווגות לקובץ Excel"
+              }
+              className="inline-flex items-center gap-2 rounded-md bg-[#2b6b84] px-4 py-2.5 text-sm font-extrabold text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#35809d] hover:shadow-lg active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:translate-y-0 disabled:hover:shadow-sm"
+            >
+              <span>📥</span>
+              ייצוא לאקסל
+            </button>
+            <button
               onClick={handleReset}
               title="איפוס מילון הלמידה וסיווג מחדש"
               className="rounded-md border border-pine-700 px-3 py-2.5 text-xs font-bold text-pine-200 transition hover:border-pine-500 hover:bg-pine-800 hover:text-white"
@@ -743,6 +775,14 @@ export default function App() {
           onApply={handleBulkApply}
         />
       )}
+
+      <ExportModal
+        open={exportOpen}
+        totalRows={safeRows.length}
+        classifiedCount={safeRows.filter((r) => Boolean(r.category)).length}
+        onClose={() => setExportOpen(false)}
+        onExport={handleExport}
+      />
 
       <ToastStack toasts={toasts} />
     </div>
