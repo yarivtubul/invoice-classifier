@@ -258,7 +258,7 @@ export default function InvoiceTable({
         <table className="w-full min-w-[1100px] border-collapse text-sm">
           <thead>
             <tr className="sticky top-0 z-10 bg-pine-900 text-pine-100">
-              {["תאריך חשבונית", "לקוח", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
+              {["תאריך חשבונית", "לקוח", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור"].map((h, i) => (
                 <th
                   key={h}
                   className={`whitespace-nowrap px-4 py-3 text-xs font-bold tracking-wide ${

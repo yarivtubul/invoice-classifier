@@ -626,7 +626,7 @@ export default function App() {
               ) : (
                 <span>🔍</span>
               )}
-              סיווג המוני באינטרנט
+              סיווג מהיר
               <span className="rounded-full bg-pine-950/25 px-2 font-display text-lg leading-6">
                 {kpi.unclassified}
               </span>

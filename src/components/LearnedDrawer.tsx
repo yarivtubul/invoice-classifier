@@ -151,7 +151,7 @@ export default function LearnedDrawer({
               <span className="text-2xl">🧠</span>
               <div>
                 <h2 className="font-display text-3xl leading-8">מילון למידה</h2>
-                <p className="text-xs text-pine-200">ספקים שנלמדו ונשמרו מקומית</p>
+                <p className="text-xs text-pine-200">DNA סיווגים</p>
               </div>
             </div>
             <button
@@ -186,7 +186,7 @@ export default function LearnedDrawer({
                 <>
                   <p className="font-display text-2xl text-pine-700">המילון ריק</p>
                   <p className="text-sm leading-6 text-ink-soft">
-                    שנו קטגוריה של ספק בטבלה, או הריצו סיווג המוני —
+                    שנו קטגוריה של ספק בטבלה, או הריצו סיווג מהיר —
                     והמיפויים יישמרו כאן ויוחלו אוטומטית בפעם הבאה.
                   </p>
                 </>

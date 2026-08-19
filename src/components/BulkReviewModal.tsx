@@ -150,7 +150,7 @@ export default function BulkReviewModal({ targets, onClose, onApply }: Props) {
             <div className="flex items-center gap-2.5">
               <span className="text-2xl">🔍</span>
               <div>
-                <h2 className="font-display text-3xl leading-8">סיווג המוני באינטרנט</h2>
+                <h2 className="font-display text-3xl leading-8">סיווג מהיר</h2>
                 <p className="text-xs text-pine-200">
                   תוצאות חיפוש עבור {items.length} ספקים · {targets.length} חשבוניות לא מסווגות
                 </p>
