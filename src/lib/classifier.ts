@@ -6,6 +6,7 @@ export type ClassificationSource =
   | "Auto-Rule"
   | "Web-Lookup"
   | "Learned-Manual"
+  | "Learned-Web"
   | "Manual-Override"
   | "File-Import";
 
@@ -72,6 +73,7 @@ export const CATEGORIES: Record<string, string[]> = {
     "גינון ואחזקה",
     "חומרי בניין",
     "אביזרי בניין",
+    "אחזקת מבנים",
   ],
   "הוצאות משרד": [
     "דואר ומשלוחים",
@@ -86,11 +88,12 @@ export const CATEGORIES: Record<string, string[]> = {
     "השתלמות ופנסיה",
     "שיווק והפצה",
     "בנקאות/דואר",
+    "שירותי ראיית חשבון",
     "שירותים כלליים",
   ],
   "ציוד משרדי": ["מחשבים וציוד", "אלקטרוניקה", "תאורה ועיצוב"],
   תקשורת: ["סלולר ואינטרנט"],
-  תוכנה: ["AI/SaaS", "תוכנה עסקית"],
+  תוכנה: ["AI/SaaS", "תוכנה עסקית", "שרתים ואחסון"],
   בריאות: ["טיפול פסיכולוגי", "שירותים רפואיים"],
   ביטוח: ["ביטוח רכב", "ביטוח כללי"],
   תרומות: ["מוסדות תורה", "עמותות וסיוע"],
@@ -294,7 +297,7 @@ const REAL_SUPPLIER_MAPPINGS: Record<
     title: "לביא את לביא - משרד רואי חשבון",
     snippet: "שירותי ראיית חשבון, ייעוץ מס וביקורת",
     suggestedCat: "הוצאות משרד",
-    suggestedSub: "שירותי מקצועיים",
+    suggestedSub: "שירותי ראיית חשבון",
   },
   'אילנס קפה בע"מ': {
     title: "Ilans Coffee - רשת בתי קפה",
@@ -458,6 +461,48 @@ const REAL_SUPPLIER_MAPPINGS: Record<
     suggestedCat: "תקשורת",
     suggestedSub: "סלולר ואינטרנט",
   },
+  "באג מולטיסיסטם": {
+    title: "באג - מחשבים וציוד היקפי",
+    snippet: "רשת חנויות למחשבים, ציוד היקפי ופתרונות IT",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  "דור אלון ניהול מתחמים קמעונאיים בעמ": {
+    title: "דור אלון - תחנות דלק וקמעונאות",
+    snippet: "רשת תחנות דלק וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'דור אלון ניהול מתחמים קמעונאים בע"מ': {
+    title: "דור אלון - תחנות דלק וקמעונאות",
+    snippet: "רשת תחנות דלק וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'קפה זכרון בע"מ': {
+    title: "Cafe Zichron - בית קפה ומסעדה",
+    snippet: "בית קפה, מסעדה ואירועים בזכרון יעקב",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  'נספרסו ישראל בע"מ': {
+    title: "Nespresso Israel - קפה ומכונות",
+    snippet: "מכונות קפה, קפסולות ואביזרים",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  "Fast Servers": {
+    title: "Fast Servers - אחסון ושרתים",
+    snippet: "שירותי אחסון אתרים ושרתים וירטואליים",
+    suggestedCat: "תוכנה",
+    suggestedSub: "שרתים ואחסון",
+  },
+  'מושב עין עירון מושב עובדים להתיישבות שיתופית בע"מ': {
+    title: "מושב עין עירון - אגודה שיתופית",
+    snippet: "מושב שיתופי, חקלאות ואחזקה",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "אחזקת מבנים",
+  },
 };
 
 // ---------------- חוקים אוטומטיים (Auto-Rule) ----------------
@@ -620,6 +665,27 @@ export function mockWebSearch(supplier: string): Promise<WebResult> {
   });
 }
 
+/** חיפוש סינכרוני במאגר הספקים — מחזיר תוצאה מיידית ללא השהיה */
+export function getWebSearchResult(supplierName: string): {
+  title: string;
+  snippet: string;
+  suggestedCat: string;
+  suggestedSub: string;
+  found: boolean;
+} {
+  const mapping = REAL_SUPPLIER_MAPPINGS[supplierName];
+  if (mapping) {
+    return { ...mapping, found: true };
+  }
+  return {
+    title: "לא נמצא מידע",
+    snippet: "לא נמצא מידע על ספק זה במאגר. מומלץ לסווג ידנית.",
+    suggestedCat: "לא ידוע",
+    suggestedSub: "דורש בדיקה",
+    found: false,
+  };
+}
+
 // ---------------- עזרי תצוגה ----------------
 
 export const SOURCE_META: Record<
@@ -650,6 +716,11 @@ export const SOURCE_META: Record<
     label: "מהקובץ המקורי",
     chip: "bg-[#eae7dd] text-[#5d5748] border-[#d5d0bf]",
     dot: "bg-[#8a826c]",
+  },
+  "Learned-Web": {
+    label: "נלמד מהאינטרנט",
+    chip: "bg-[#e3e9f5] text-[#2c4a8a] border-[#bccbe8]",
+    dot: "bg-[#4a6db5]",
   },
 };
 

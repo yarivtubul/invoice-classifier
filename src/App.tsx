@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import InvoiceTable from "./components/InvoiceTable";
 import LearnedDrawer from "./components/LearnedDrawer";
 import BulkReviewModal, { type BulkApplyPayload } from "./components/BulkReviewModal";
+import WebSearchModal, { type WebApplyPayload } from "./components/WebSearchModal";
 import UploadZone from "./components/UploadZone";
 import StartScreen from "./components/StartScreen";
 import { buildSeedRows } from "./lib/data";
@@ -103,12 +105,15 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
+  const [searchRow, setSearchRow] = useState<InvoiceRow | null>(null);
+  const [searchingId, setSearchingId] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [armClear, setArmClear] = useState(false);
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
   const [toasts, setToasts] = useState<Toast[]>([]);
   const flashTimer = useRef<number | null>(null);
   const armTimer = useRef<number | null>(null);
+  const searchTimer = useRef<number | null>(null);
   const toastId = useRef(0);
 
   const pushToast = useCallback((kind: Toast["kind"], text: string) => {
@@ -364,6 +369,83 @@ export default function App() {
     [mappings, flash, pushToast],
   );
 
+  /* ---------- חיפוש חי לשורה בודדת ---------- */
+
+  /** לחיצה על כפתור החיפוש בשורה → ספינר קצר ואז פתיחת המודאל */
+  const handleSearch = useCallback((row: InvoiceRow) => {
+    if (searchTimer.current) window.clearTimeout(searchTimer.current);
+    setSearchingId(row.id);
+    searchTimer.current = window.setTimeout(() => {
+      setSearchingId(null);
+      setSearchRow(row);
+    }, 300);
+  }, []);
+
+  /** החלת תוצאת חיפוש: חד־פעמית (85%) או למידה והפצה לכל שורות הספק (100%) */
+  const handleWebApply = useCallback(
+    (payload: WebApplyPayload) => {
+      if (!rows) return;
+      const row = rows.find((r) => r.id === payload.rowId);
+      if (!row) return;
+      const supplier = row.supplierName;
+
+      if (payload.mode === "apply") {
+        // החלה על שורה זו בלבד — ללא שמירה במילון הלמידה
+        setRows((prev) =>
+          prev
+            ? prev.map((r) =>
+                r.id === payload.rowId
+                  ? {
+                      ...r,
+                      category: payload.category,
+                      subCategory: payload.subCategory,
+                      confidence: 85,
+                      source: "Web-Lookup",
+                    }
+                  : r,
+              )
+            : prev,
+        );
+        flash([payload.rowId]);
+        pushToast("ok", `הסיווג עודכן בהצלחה · "${supplier}" → ${payload.category} (85%)`);
+      } else {
+        // למד והחל — שמירה במילון + הפצה מיידית לכל חשבוניות הספק
+        const mapping: LearnedMapping = {
+          category: payload.category,
+          subCategory: payload.subCategory,
+          source: "Learned-Web",
+          updatedAt: new Date().toISOString(),
+        };
+        const next = { ...mappings, [supplier]: mapping };
+        saveMappings(next);
+        setMappings(next);
+        const affectedIds = rows.filter((r) => r.supplierName === supplier).map((r) => r.id);
+        setRows((prev) =>
+          prev
+            ? prev.map((r) =>
+                r.supplierName === supplier
+                  ? {
+                      ...r,
+                      category: payload.category,
+                      subCategory: payload.subCategory,
+                      confidence: 100,
+                      source: "Learned-Web",
+                    }
+                  : r,
+              )
+            : prev,
+        );
+        flash(affectedIds);
+        pushToast(
+          "ok",
+          `הסיווג נשמר והוחל על כל השורות · ${affectedIds.length} חשבוניות של "${supplier}" עודכנו ל־100%`,
+        );
+      }
+      setSearchRow(null);
+    },
+    [rows, mappings, flash, pushToast],
+  );
+
   /** איפוס מילון הלמידה — סיווג מחדש מהחוקים, סיווגי File-Import נשמרים */
   const handleReset = useCallback(() => {
     clearMappings();
@@ -571,14 +653,20 @@ export default function App() {
 
           {/* טבלת החשבוניות */}
           <main className="py-5 pb-14">
-            <InvoiceTable rows={rows} flashIds={flashIds} onClassify={handleClassify} />
+            <InvoiceTable
+              rows={rows}
+              flashIds={flashIds}
+              searchingId={searchingId}
+              onClassify={handleClassify}
+              onSearch={handleSearch}
+            />
 
             <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-ink-soft">
               <span>
                 מנוע סיווג מקומי · חוקים אוטומטיים + חיפוש אינטרנט מדומה + למידה ידנית + כיבוד סיווגי קובץ מקורי
               </span>
               <span className="font-bold text-pine-600">
-                מקור: Auto-Rule · Web-Lookup · Learned-Manual · Manual-Override · File-Import
+                מקור: Auto-Rule · Web-Lookup · Learned-Manual · Learned-Web · Manual-Override · File-Import
               </span>
             </footer>
           </main>
@@ -586,6 +674,17 @@ export default function App() {
       )}
 
       {/* ======= שכבות ======= */}
+      <AnimatePresence>
+        {searchRow && (
+          <WebSearchModal
+            key={searchRow.id}
+            row={searchRow}
+            onClose={() => setSearchRow(null)}
+            onApply={handleWebApply}
+          />
+        )}
+      </AnimatePresence>
+
       <LearnedDrawer
         open={drawerOpen}
         mappings={mappings}

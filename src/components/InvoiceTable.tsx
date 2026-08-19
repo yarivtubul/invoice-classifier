@@ -40,11 +40,20 @@ function SourceIcon({ source }: { source: ClassificationSource }) {
       );
     case "Learned-Manual":
       return <span className="text-[13px] leading-none">🧠</span>;
+    case "Learned-Web":
+      return <span className="text-[13px] leading-none">🌐</span>;
     case "Manual-Override":
       return (
         <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 20h9" />
           <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" />
+        </svg>
+      );
+    case "File-Import":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z" />
+          <path d="M14 3v5h5M12 11v6m0-6-2.5 2.5M12 11l2.5 2.5" />
         </svg>
       );
   }
@@ -84,7 +93,9 @@ function ConfidenceCell({ value }: { value: number }) {
 interface Props {
   rows: InvoiceRow[];
   flashIds: Set<string>;
+  searchingId: string | null;
   onClassify: (rowId: string, category: string, subCategory: string) => void;
+  onSearch: (row: InvoiceRow) => void;
 }
 
 type Filter = "all" | "unclassified" | "review" | "solid" | "learned";
@@ -97,7 +108,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "learned", label: "ממילון הלמידה" },
 ];
 
-export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
+export default function InvoiceTable({ rows, flashIds, searchingId, onClassify, onSearch }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -107,7 +118,9 @@ export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
       unclassified: rows.filter((r) => !r.category).length,
       review: rows.filter((r) => r.confidence > 0 && r.confidence < 60).length,
       solid: rows.filter((r) => r.confidence >= 90).length,
-      learned: rows.filter((r) => r.source === "Learned-Manual" || r.source === "Manual-Override").length,
+      learned: rows.filter(
+        (r) => r.source === "Learned-Manual" || r.source === "Learned-Web" || r.source === "Manual-Override",
+      ).length,
     }),
     [rows],
   );
@@ -186,11 +199,11 @@ export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
         <table className="w-full min-w-[980px] border-collapse text-sm">
           <thead>
             <tr className="sticky top-0 z-10 bg-pine-900 text-pine-100">
-              {["תאריך קבלה", "ספק", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
+              {["תאריך קבלה", "ספק", "חיפוש", "סכום כולל מע״מ", "קטגוריה", "תת־קטגוריה", "ביטחון", "מקור סיווג"].map((h, i) => (
                 <th
                   key={h}
                   className={`whitespace-nowrap px-4 py-3 text-xs font-bold tracking-wide ${
-                    i === 2 ? "text-left" : "text-right"
+                    i === 3 ? "text-left" : "text-right"
                   }`}
                 >
                   {h}
@@ -200,7 +213,7 @@ export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
           </thead>
           <tbody>
             {visible.map((r, idx) => {
-              const learned = r.source === "Learned-Manual";
+              const learned = r.source === "Learned-Manual" || r.source === "Learned-Web";
               const unclassified = !r.category;
               return (
                 <tr
@@ -221,10 +234,14 @@ export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
                           {r.supplierName}
                           {learned && (
                             <span
-                              title="הספק נלמד ידנית ונשמר במילון"
+                              title={
+                                r.source === "Learned-Web"
+                                  ? "הספק נלמד מחיפוש אינטרנט ונשמר במילון"
+                                  : "הספק נלמד ידנית ונשמר במילון"
+                              }
                               className="ms-1.5 inline-flex translate-y-[-1px] items-center rounded-full border border-gold-400 bg-gold-100 px-1.5 pb-0.5 font-display text-sm leading-4 text-gold-700"
                             >
-                              🧠 נלמד
+                              {r.source === "Learned-Web" ? "🌐 נלמד מהרשת" : "🧠 נלמד"}
                             </span>
                           )}
                         </div>
@@ -233,6 +250,27 @@ export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
                         </div>
                       </div>
                     </div>
+                  </td>
+                  <td className="px-2 py-2.5 align-top">
+                    <button
+                      onClick={() => onSearch(r)}
+                      disabled={searchingId === r.id}
+                      title="חפש מידע על הספק באינטרנט"
+                      aria-label={`חיפוש מידע על ${r.supplierName}`}
+                      className={`group/search flex h-8 w-8 items-center justify-center rounded-full border transition-all duration-200 ${
+                        searchingId === r.id
+                          ? "border-pine-400 bg-pine-100 text-pine-600"
+                          : "border-line bg-card text-ink-soft hover:-translate-y-0.5 hover:border-pine-400 hover:bg-pine-50 hover:text-pine-600 hover:shadow-md active:translate-y-0"
+                      }`}
+                    >
+                      {searchingId === r.id ? (
+                        <svg className="anim-spin w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                          <path d="M12 3a9 9 0 1 0 9 9" />
+                        </svg>
+                      ) : (
+                        <IconSearch className="w-4 h-4 transition-transform duration-200 group-hover/search:scale-110" />
+                      )}
+                    </button>
                   </td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-left align-top">
                     <div className="font-display text-xl leading-6 tabular-nums">{formatAmount(r.totalWithVat, r.currency)}</div>
@@ -297,7 +335,7 @@ export default function InvoiceTable({ rows, flashIds, onClassify }: Props) {
             })}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-14 text-center">
+                <td colSpan={8} className="px-4 py-14 text-center">
                   <div className="font-display text-2xl text-ink-soft">אין חשבוניות תואמות</div>
                   <div className="mt-1 text-sm text-ink-soft/80">נסו לשנות את החיפוש או את המסנן</div>
                 </td>
