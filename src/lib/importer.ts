@@ -9,6 +9,7 @@ import {
   type InvoiceRow,
   type LearnedMapping,
 } from "./classifier";
+import { normalizeVatId } from "./vatMatcher";
 
 export class ImportParseError extends Error {
   constructor(message: string) {
@@ -22,6 +23,7 @@ export interface ImportStats {
   fromFile: number;
   learned: number;
   auto: number;
+  vat: number;
   unclassified: number;
   skipped: number;
 }
@@ -333,6 +335,7 @@ export function buildInvoicesFromRecords(
     fromFile: 0,
     learned: 0,
     auto: 0,
+    vat: 0,
     unclassified: 0,
     skipped: 0,
   };
@@ -346,6 +349,9 @@ export function buildInvoicesFromRecords(
       return;
     }
 
+    // נרמול ע.מ. — ספרות בלבד, כך ש"51-240-8339" ו"512408339" יזוהו כאחד
+    const cleanVat = normalizeVatId(rec.supplierVatId);
+
     let classification: Classification;
     const fileCat = rec.existingCategory.trim();
     if (fileCat) {
@@ -357,9 +363,10 @@ export function buildInvoicesFromRecords(
       };
       stats.fromFile += 1;
     } else {
-      classification = classifyRow(supplier, mappings);
+      classification = classifyRow(supplier, mappings, cleanVat);
       if (classification.source === null) stats.unclassified += 1;
       else if (classification.source === "Auto-Rule") stats.auto += 1;
+      else if (classification.source === "VAT-Registry") stats.vat += 1;
       else stats.learned += 1;
     }
 
@@ -379,6 +386,7 @@ export function buildInvoicesFromRecords(
       currency: normalizeCurrency(rec.currency),
       supplierName: supplier,
       supplierVatId: rec.supplierVatId,
+      vatId: cleanVat,
       allocationNumber: rec.allocationNumber || "—",
       journalEntry: rec.journalEntry || "—",
       ...classification,

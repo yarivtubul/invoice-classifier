@@ -10,6 +10,7 @@ import {
   type ClassificationSource,
   type InvoiceRow,
 } from "../lib/classifier";
+import { classifyByVatId } from "../lib/vatMatcher";
 
 /* ---------- אייקונים ---------- */
 
@@ -181,6 +182,8 @@ export default function InvoiceTable({
       return (
         r.supplierName.toLowerCase().includes(q) ||
         r.clientName.toLowerCase().includes(q) ||
+        r.vatId.includes(q) ||
+        r.supplierVatId.toLowerCase().includes(q) ||
         r.invoiceNumber.toLowerCase().includes(q) ||
         r.fileName.toLowerCase().includes(q) ||
         r.emailSubject.toLowerCase().includes(q) ||
@@ -277,6 +280,9 @@ export default function InvoiceTable({
                 r.source === "Learned-Web" ||
                 r.source === "Learned-Manual-Updated";
               const unclassified = !r.category;
+              const vatHit = r.vatId ? classifyByVatId(r.vatId) : null;
+              const correctedName =
+                vatHit && vatHit.supplierName !== r.supplierName ? vatHit.supplierName : null;
               return (
                 <tr
                   key={r.id}
@@ -328,8 +334,17 @@ export default function InvoiceTable({
                                 : "🧠 נלמד"}                            </span>
                           )}
                         </div>
+                        {correctedName && (
+                          <div
+                            className="mt-0.5 inline-flex max-w-[300px] items-center gap-1 truncate rounded bg-[#eae6f3] px-1.5 py-0.5 text-[11px] font-bold text-[#5b4678]"
+                            title={`השם בקובץ שובש — זוהה לפי ע.מ. ${r.vatId} במרשם הספקים`}
+                          >
+                            🔢 זוהה במרשם כ: {correctedName}
+                          </div>
+                        )}
                         <div className="mt-0.5 max-w-[300px] truncate text-[11px] text-ink-soft" title={`${r.fileName} · ${r.emailSubject}`}>
-                          <span className="font-mono" dir="ltr">{r.fileName}</span> · ע.מ {r.supplierVatId}
+                          <span className="font-mono" dir="ltr">{r.fileName}</span> ·{" "}
+                          <span dir="ltr" className="tabular-nums">ע.מ. {r.vatId || "—"}</span>
                         </div>
                       </div>
                     </div>

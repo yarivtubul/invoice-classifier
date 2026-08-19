@@ -11,15 +11,17 @@ import { exportInvoicesToExcel, type ExportOptions } from "./lib/export";
 import { buildSeedRows } from "./lib/data";
 import {
   classifyRow,
+  classifyInvoice,
   loadMappings,
   saveMappings,
   clearMappings,
-  mergeWithLearnedMappings,
+  isUserTouchedSource,
   formatILS,
   formatAmount,
   type InvoiceRow,
   type LearnedMapping,
 } from "./lib/classifier";
+import { normalizeVatId } from "./lib/vatMatcher";
 import {
   buildInvoicesFromRecords,
   parseInvoiceFile,
@@ -49,21 +51,24 @@ function loadPersistedDataset(): { rows: InvoiceRow[]; meta: DatasetMeta } | nul
     const rows = JSON.parse(rawRows) as InvoiceRow[];
     if (!Array.isArray(rows) || rows.length === 0) return null;
 
-    // ריפוי עצמי לנתוני ההדגמה: בונים מחדש מה־seed (תאריכים תקינים) ושומרים סיווגי משתמש לפי id
+    // ריפוי עצמי לנתוני ההדגמה: בונים מחדש מה־seed (תאריכים תקינים + ע.מ. מנורמל),
+    // שומרים סיווגים שהמשתמש נגע בהם, ומסווגים מחדש את השאר במנוע העדכני (כולל מרשם ע.מ.)
     if (meta.source === "sample") {
       const fresh = buildSeedRows();
       const prevById = new Map(rows.map((r) => [r.id, r]));
+      const learned = loadMappings();
       const merged = fresh.map((r) => {
         const prev = prevById.get(r.id);
-        return prev
-          ? {
-              ...r,
-              category: prev.category,
-              subCategory: prev.subCategory,
-              confidence: prev.confidence,
-              source: prev.source,
-            }
-          : r;
+        if (prev && isUserTouchedSource(prev.source)) {
+          return {
+            ...r,
+            category: prev.category,
+            subCategory: prev.subCategory,
+            confidence: prev.confidence,
+            source: prev.source,
+          };
+        }
+        return { ...r, ...classifyRow(r.supplierName, learned, r.vatId) };
       });
       return { rows: merged, meta };
     }
@@ -77,6 +82,9 @@ function loadPersistedDataset(): { rows: InvoiceRow[]; meta: DatasetMeta } | nul
 function storageKeyFor(fileName: string): string {
   return `invoice_data_${fileName.replace(/[^\w.\u0590-\u05FF-]/g, "_")}`;
 }
+
+/** תאימות לאחור: שורות שנשמרו לפני הוספת שדה vatId המנורמל */
+const vatOf = (r: InvoiceRow): string => r.vatId || normalizeVatId(r.supplierVatId);
 
 /* ---------------- טוסטים ---------------- */
 
@@ -211,10 +219,11 @@ export default function App() {
         replaceDataset(built, file.name, "file");
         flash(built.map((r) => r.id));
         const learnedPart = stats.learned > 0 ? `, ${stats.learned} ממילון הלמידה` : "";
+        const vatPart = stats.vat > 0 ? `, ${stats.vat} זוהו לפי ע.מ.` : "";
         const skippedPart = stats.skipped > 0 ? ` · ${stats.skipped} שורות דולגו (ללא ספק)` : "";
         pushToast(
           "ok",
-          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
+          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart}${vatPart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
         );
       } catch (e) {
         pushToast("warn", e instanceof Error ? e.message : "שגיאה בטעינת הקובץ");
@@ -226,8 +235,8 @@ export default function App() {
   );
 
   const loadSample = useCallback(() => {
-    // נתוני ההדגמה + החלת מילון הלמידה הקיים (מיפוי נלמד גובר על סיווג מקורי)
-    const merged = mergeWithLearnedMappings(buildSeedRows(), mappings);
+    // נתוני ההדגמה דרך המנוע המלא: מילון למידה (גם לפי שם קנוני מע.מ.) → מרשם ע.מ. → חוקים
+    const merged = buildSeedRows().map((r) => classifyInvoice(r, mappings));
     replaceDataset(merged, "LIST.csv", "sample");
     flash(merged.map((r) => r.id));
     pushToast(
@@ -317,7 +326,9 @@ export default function App() {
           const affectedIds = safeRows.filter((r) => r.supplierName === supplier).map((r) => r.id);
           setRows((prev) =>
             prev
-              ? prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next) } : r))
+              ? prev.map((r) =>
+                  r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next, vatOf(r)) } : r,
+                )
               : prev,
           );
           flash(affectedIds);
@@ -364,7 +375,7 @@ export default function App() {
       const affectedIds = safeRows.filter((r) => r.supplierName === supplier).map((r) => r.id);
       setRows((prev) =>
         prev
-          ? prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next) } : r))
+          ? prev.map((r) => (r.supplierName === supplier ? { ...r, ...classifyRow(supplier, next, vatOf(r)) } : r))
           : prev,
       );
       flash(affectedIds);
@@ -545,7 +556,7 @@ export default function App() {
     setRows((prev) =>
       prev
         ? prev.map((r) =>
-            r.source === "File-Import" ? r : { ...r, ...classifyRow(r.supplierName, {}) },
+            isUserTouchedSource(r.source) ? r : { ...r, ...classifyRow(r.supplierName, {}, vatOf(r)) },
           )
         : prev,
     );
@@ -774,7 +785,7 @@ export default function App() {
                 מנוע סיווג מקומי · חוקים אוטומטיים + חיפוש אינטרנט מדומה + למידה ידנית + כיבוד סיווגי קובץ מקורי
               </span>
               <span className="font-bold text-pine-600">
-                מקור: Auto-Rule · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import
+                מקור: VAT-Registry · Auto-Rule · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import
               </span>
             </footer>
           </main>

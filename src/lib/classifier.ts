@@ -2,6 +2,8 @@
 // מנוע הסיווג — קטגוריות, חוקים אוטומטיים, מילון למידה וחיפוש אינטרנט (מדומה)
 // ============================================================
 
+import { classifyByVatId, normalizeVatId } from "./vatMatcher";
+
 export type ClassificationSource =
   | "Auto-Rule"
   | "Web-Lookup"
@@ -9,7 +11,8 @@ export type ClassificationSource =
   | "Learned-Manual-Updated"
   | "Learned-Web"
   | "Manual-Override"
-  | "File-Import";
+  | "File-Import"
+  | "VAT-Registry";
 
 export interface Classification {
   category: string;
@@ -34,6 +37,8 @@ export interface InvoiceRow extends Classification {
   currency: string;
   supplierName: string;
   supplierVatId: string;
+  /** מזהה עוסק מנורמל (ספרות בלבד) — המפתח הראשי לזיהוי הספק */
+  vatId: string;
   allocationNumber: string;
   journalEntry: string;
 }
@@ -592,12 +597,19 @@ export function clearMappings(): void {
   }
 }
 
-/** סיווג שורה: קודם מילון למידה, אחר-כך חוקים אוטומטיים, אחרת לא מסווג */
+/**
+ * סיווג שורה לפי סדר עדיפויות:
+ * 1. מילון למידה (החלטה מפורשת של המשתמש) — נבדק גם מול השם הקנוני מהמרשם
+ * 2. מרשם מזהי עוסק (VAT) — מפתח ראשי, עמיד לשיבושי כתיב בשם הספק
+ * 3. חוקים אוטומטיים לפי מילות מפתח בשם
+ * 4. לא מסווג
+ */
 export function classifyRow(
   supplier: string,
   mappings: Record<string, LearnedMapping>,
+  vatId?: string,
 ): Classification {
-  const learned = mappings[supplier];
+  const learned = resolveLearned(supplier, mappings, vatId);
   if (learned) {
     return {
       category: learned.category,
@@ -606,7 +618,25 @@ export function classifyRow(
       source: learned.source,
     };
   }
+  const vatHit = vatId ? classifyByVatId(vatId) : null;
+  if (vatHit) {
+    return { category: vatHit.cat, subCategory: vatHit.sub, confidence: 97, source: "VAT-Registry" };
+  }
   return autoClassify(supplier) ?? { ...UNCLASSIFIED };
+}
+
+/** איתור מיפוי נלמד: לפי שם הספק, ואם לא נמצא — לפי השם הקנוני שמזוהה דרך ע.מ. */
+function resolveLearned(
+  supplier: string,
+  mappings: Record<string, LearnedMapping>,
+  vatId?: string,
+): LearnedMapping | undefined {
+  if (mappings[supplier]) return mappings[supplier];
+  if (vatId) {
+    const canonical = classifyByVatId(vatId)?.supplierName;
+    if (canonical && canonical !== supplier && mappings[canonical]) return mappings[canonical];
+  }
+  return undefined;
 }
 
 /**
@@ -618,7 +648,9 @@ export function classifyInvoice(
   mappings: Record<string, LearnedMapping>,
 ): InvoiceRow {
   if (row.category) return row;
-  return { ...row, ...classifyRow(row.supplierName, mappings) };
+  // תאימות לאחור: שורות ישנות ללא vatId — מנרמלים מהשדה הגולמי
+  const vid = row.vatId || normalizeVatId(row.supplierVatId);
+  return { ...row, vatId: vid, ...classifyRow(row.supplierName, mappings, vid) };
 }
 
 /**
@@ -631,10 +663,13 @@ export function mergeWithLearnedMappings(
 ): InvoiceRow[] {
   return invoices.map((row) => {
     if (row.source === "File-Import") return row;
-    const learned = learnedMappings[row.supplierName];
+    const vid = row.vatId || normalizeVatId(row.supplierVatId);
+    // המיפוי הנלמד נבדק גם מול השם הקנוני שזוהה דרך ע.מ. (עמיד לשיבושי כתיב)
+    const learned = resolveLearned(row.supplierName, learnedMappings, vid);
     if (!learned) return row;
     return {
       ...row,
+      vatId: vid,
       category: learned.category,
       subCategory: learned.subCategory,
       confidence: learned.source === "Web-Lookup" ? 92 : 100,
@@ -728,7 +763,23 @@ export const SOURCE_META: Record<
     chip: "bg-[#e3e9f5] text-[#2c4a8a] border-[#bccbe8]",
     dot: "bg-[#4a6db5]",
   },
+  "VAT-Registry": {
+    label: "מרשם ע.מ.",
+    chip: "bg-[#eae6f3] text-[#5b4678] border-[#cdc3e0]",
+    dot: "bg-[#7a5fa0]",
+  },
 };
+
+/** מקורות שנוצרו בפעולה מפורשת של המשתמש (או הגיעו מהקובץ המקורי) — נשמרים גם בסיווג מחדש */
+export function isUserTouchedSource(source: ClassificationSource | null): boolean {
+  return (
+    source === "Learned-Manual" ||
+    source === "Learned-Manual-Updated" ||
+    source === "Learned-Web" ||
+    source === "Manual-Override" ||
+    source === "File-Import"
+  );
+}
 
 export function confidenceTone(value: number): "good" | "warn" | "bad" {
   if (value >= 90) return "good";
