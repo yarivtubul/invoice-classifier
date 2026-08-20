@@ -8,8 +8,9 @@ import {
   getAllCategoryValues,
   getSubCategories,
 } from "./categories";
-import { classifyByVatId, normalizeVatId } from "./vatMatcher";
+import { classifyByVatId, normalizeVatId, VAT_REGISTRY_SIZE } from "./vatMatcher";
 import { classifyByFileName } from "./fileClassifier";
+import { classifyWithAI, type AIClassificationResult } from "./aiClassifier";
 
 export type ClassificationSource =
   | "Auto-Rule"
@@ -910,6 +911,28 @@ export function lookupSupplierWeb(
   return { key: best.key, viaFuzzy: true, data: REAL_SUPPLIER_MAPPINGS[best.key] };
 }
 
+/** האם השם מופיע במאגר הספקים בדיוק כפי שנכתב (לפני נרמול) */
+export function isExactSupplierKey(supplier: string): boolean {
+  return Object.prototype.hasOwnProperty.call(REAL_SUPPLIER_MAPPINGS, supplier);
+}
+
+/**
+ * התאמה מעורפלת בלבד (ללא בדיקת התאמה מדויקת).
+ * מחזיר את המפתח הקנוני במאגר ואת ציון הדמיון — לשימוש הדיאגנוסטיקה והבדיקות.
+ */
+export function fuzzyMatchSupplier(supplier: string): { key: string; score: number } | null {
+  const nq = normalizeSupplierName(supplier);
+  if (!nq) return null;
+  let best: { key: string; score: number } | null = null;
+  for (const key of Object.keys(REAL_SUPPLIER_MAPPINGS)) {
+    const score = fuzzyScore(nq, normalizeSupplierName(key));
+    if (score >= 0.66 && (!best || score > best.score)) {
+      best = { key, score };
+    }
+  }
+  return best;
+}
+
 // ---------------- חוקים אוטומטיים (Auto-Rule) ----------------
 
 interface AutoRule {
@@ -1037,8 +1060,13 @@ export function classifyRow(
   vatId?: string,
   fileName?: string,
 ): Classification {
+  // מעקב דיאגנוסטי: מתעד כל שיטה שנוסתה ומדוע נכשלה — נכתב לקונסול לכל חשבונית
+  const tried: string[] = [];
   const learned = resolveLearned(supplier, mappings, vatId);
   if (learned) {
+    console.debug(
+      `[classify] "${supplier}" ⇒ ${learned.source} › ${learned.category} (${learned.subCategory}) — נמצא מיפוי נלמד, שאר השיטות דולגו`,
+    );
     return {
       category: learned.category,
       subCategory: learned.subCategory,
@@ -1046,16 +1074,25 @@ export function classifyRow(
       source: learned.source,
     };
   }
+  tried.push(Object.keys(mappings).length === 0 ? "מילון-למידה: ריק" : "מילון-למידה: אין מיפוי לספק");
+
   const vatHit = vatId ? classifyByVatId(vatId) : null;
   if (vatHit) {
-    console.info(`[classify] "${supplier}" → VAT-Registry (${vatHit.cat} › ${vatHit.sub})`);
+    console.debug(
+      `[classify] "${supplier}" ⇒ VAT-Registry › ${vatHit.cat} (${vatHit.sub}) [${tried.join(" · ")} → ע.מ. ${vatId}: נמצא במרשם]`,
+    );
     return { category: vatHit.cat, subCategory: vatHit.sub, confidence: 97, source: "VAT-Registry" };
   }
+  tried.push(vatId ? `ע.מ. ${vatId}: לא במרשם` : "ע.מ.: לא סופק");
+
   // מאגר אינטליגנציית הספקים — התאמה מעורפלת עמידה לסיומות ולכתיב חלופי
   const webHit = lookupSupplierWeb(supplier);
   if (webHit) {
-    console.info(
-      `[classify] "${supplier}" → Web-Lookup${webHit.viaFuzzy ? ` (fuzzy ≈ "${webHit.key}")` : ""} (${webHit.data.suggestedCat} › ${webHit.data.suggestedSub})`,
+    tried.push(
+      webHit.viaFuzzy ? `מאגר-ספקים: התאמה מעורפלת ≈ "${webHit.key}"` : "מאגר-ספקים: התאמה מדויקת",
+    );
+    console.debug(
+      `[classify] "${supplier}" ⇒ Web-Lookup › ${webHit.data.suggestedCat} (${webHit.data.suggestedSub}) [${tried.join(" · ")}]`,
     );
     return {
       category: webHit.data.suggestedCat,
@@ -1064,13 +1101,24 @@ export function classifyRow(
       source: "Web-Lookup",
     };
   }
+  tried.push("מאגר-ספקים: לא נמצא (גם בהתאמה מעורפלת)");
+
   const byName = autoClassify(supplier);
   if (byName) {
-    console.info(`[classify] "${supplier}" → Auto-Rule (${byName.category} › ${byName.subCategory})`);
+    tried.push("חוקים-אוטומטיים: נמצאה התאמה");
+    console.debug(
+      `[classify] "${supplier}" ⇒ Auto-Rule › ${byName.category} (${byName.subCategory}) [${tried.join(" · ")}]`,
+    );
     return byName;
   }
+  tried.push(`חוקים-אוטומטיים: ${AUTO_RULES.length} חוקים נבדקו, ללא התאמה`);
+
   const byFile = fileName ? classifyByFileName(fileName) : null;
   if (byFile) {
+    tried.push(`שם-קובץ "${fileName}": נמצאה תבנית מוכרת`);
+    console.debug(
+      `[classify] "${supplier}" ⇒ File-Name › ${byFile.category} (${byFile.subCategory}) [${tried.join(" · ")}]`,
+    );
     return {
       category: byFile.category,
       subCategory: byFile.subCategory,
@@ -1078,6 +1126,11 @@ export function classifyRow(
       source: "File-Name",
     };
   }
+  tried.push(fileName ? `שם-קובץ "${fileName}": ללא תבנית מוכרת` : "שם-קובץ: לא סופק");
+
+  console.debug(
+    `[classify] "${supplier}" ⇒ לא סווג [${tried.join(" · ")}] — ממתין למעבר מנוע ה-AI או לבדיקה ידנית`,
+  );
   return { ...UNCLASSIFIED };
 }
 
@@ -1301,4 +1354,305 @@ export function formatDate(dateStr: string): string {
   const d = new Date(clean + "T00:00:00");
   if (Number.isNaN(d.getTime())) return dateStr;
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+}
+
+// ============================================================
+// מצב בדיקה — הרצת כל שיטות הסיווג צעד־אחר־צעד עם דיווח מפורט
+// ============================================================
+
+export type TraceStatus = "success" | "failed" | "skipped";
+
+export interface TraceStep {
+  /** שם השיטה להצגה */
+  method: string;
+  status: TraceStatus;
+  /** מה קרה בצעד זה — כולל סיבת הכישלון או הדילוג */
+  detail: string;
+  durationMs: number;
+  result?: {
+    category: string;
+    subCategory: string;
+    confidence: number;
+    source: ClassificationSource;
+  };
+}
+
+export interface ClassificationTrace {
+  supplier: string;
+  steps: TraceStep[];
+  /** ההחלטה הסופית (השיטה הראשונה שהכריעה) — null אם אף שיטה לא הכריעה */
+  final: TraceStep["result"] | null;
+  totalMs: number;
+}
+
+const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+/**
+ * מריץ את כל שיטות הסיווג על ספק נתון ומדווח על כל צעד:
+ * מילון למידה → ע.מ. → מאגר (מדויק) → מאגר (מעורפל) → חוקים אוטומטיים →
+ * שם קובץ → מנוע AI → מקורות חיצוניים.
+ * הקורא מקבל עדכון חי לכל צעד דרך onStep.
+ */
+export async function runClassificationTrace(opts: {
+  supplier: string;
+  vatId?: string;
+  fileName?: string;
+  amount?: number;
+  mappings: Record<string, LearnedMapping>;
+  onStep?: (step: TraceStep) => void;
+}): Promise<ClassificationTrace> {
+  const { supplier, vatId, fileName, amount, mappings, onStep } = opts;
+  const steps: TraceStep[] = [];
+  const t0 = performance.now();
+  let final: TraceStep["result"] | null = null;
+
+  const tick = (start: number) => Math.max(1, Math.round(performance.now() - start));
+  const push = (step: TraceStep) => {
+    steps.push(step);
+    onStep?.(step);
+    if (!final && step.status === "success" && step.result) final = step.result;
+  };
+
+  console.groupCollapsed(`[classify:test] בדיקת סיווג: "${supplier}"`);
+
+  // 1 — מילון למידה
+  let s = performance.now();
+  const learned = resolveLearned(supplier, mappings, vatId);
+  if (learned) {
+    push({
+      method: "מילון למידה",
+      status: "success",
+      detail: `נמצא מיפוי נשמר (${SOURCE_META[learned.source].label}) — ${learned.category} › ${learned.subCategory}`,
+      durationMs: tick(s),
+      result: {
+        category: learned.category,
+        subCategory: learned.subCategory,
+        confidence: learned.source === "Web-Lookup" ? 92 : 100,
+        source: learned.source,
+      },
+    });
+  } else {
+    push({
+      method: "מילון למידה",
+      status: "failed",
+      detail:
+        Object.keys(mappings).length === 0
+          ? "המילון ריק — עדיין לא נלמדו מיפויים"
+          : "אין מיפוי נשמר עבור ספק זה (נבדק גם מול שם קנוני דרך ע.מ.)",
+      durationMs: tick(s),
+    });
+  }
+
+  // 2 — מרשם ע.מ.
+  await wait(110);
+  s = performance.now();
+  if (!vatId) {
+    push({ method: "מרשם ע.מ.", status: "skipped", detail: "לא הוזן מספר עוסק — הצעד דולג", durationMs: tick(s) });
+  } else {
+    const vatHit = classifyByVatId(vatId);
+    if (vatHit) {
+      push({
+        method: "מרשם ע.מ.",
+        status: "success",
+        detail: `ע.מ. ${vatId} זוהה כ"${vatHit.supplierName}" — ${vatHit.cat} › ${vatHit.sub}`,
+        durationMs: tick(s),
+        result: { category: vatHit.cat, subCategory: vatHit.sub, confidence: 97, source: "VAT-Registry" },
+      });
+    } else {
+      push({
+        method: "מרשם ע.מ.",
+        status: "failed",
+        detail: `ע.מ. ${vatId} אינו מופיע במרשם (${VAT_REGISTRY_SIZE} מזהים רשומים)`,
+        durationMs: tick(s),
+      });
+    }
+  }
+
+  // 3 — מאגר ספקים: התאמה מדויקת
+  await wait(110);
+  s = performance.now();
+  const exact = isExactSupplierKey(supplier);
+  if (exact) {
+    const hit = lookupSupplierWeb(supplier)!;
+    push({
+      method: "מאגר ספקים · מדויק",
+      status: "success",
+      detail: `"${supplier}" מופיע במאגר בדיוק כפי שנכתב`,
+      durationMs: tick(s),
+      result: {
+        category: hit.data.suggestedCat,
+        subCategory: hit.data.suggestedSub,
+        confidence: 88,
+        source: "Web-Lookup",
+      },
+    });
+  } else {
+    push({
+      method: "מאגר ספקים · מדויק",
+      status: "failed",
+      detail: `"${supplier}" אינו מופיע במאגר כפי שנכתב`,
+      durationMs: tick(s),
+    });
+  }
+
+  // 4 — מאגר ספקים: התאמה מעורפלת
+  await wait(110);
+  s = performance.now();
+  if (exact) {
+    push({ method: "מאגר ספקים · מעורפל", status: "skipped", detail: "דולג — כבר נמצאה התאמה מדויקת", durationMs: tick(s) });
+  } else {
+    const fm = fuzzyMatchSupplier(supplier);
+    if (fm) {
+      const hit = lookupSupplierWeb(supplier)!;
+      push({
+        method: "מאגר ספקים · מעורפל",
+        status: "success",
+        detail: `התאמה ל"${fm.key}" בציון דמיון ${(fm.score * 100).toFixed(0)}% (סף: 66%)`,
+        durationMs: tick(s),
+        result: {
+          category: hit.data.suggestedCat,
+          subCategory: hit.data.suggestedSub,
+          confidence: 88,
+          source: "Web-Lookup",
+        },
+      });
+    } else {
+      push({
+        method: "מאגר ספקים · מעורפל",
+        detail: "אף מפתח במאגר לא עבר את סף הדמיון (66%) לאחר נרמול סיומות ומרכאות",
+        status: "failed",
+        durationMs: tick(s),
+      });
+    }
+  }
+
+  // 5 — חוקים אוטומטיים
+  await wait(110);
+  s = performance.now();
+  const byRule = autoClassify(supplier);
+  if (byRule) {
+    push({
+      method: "חוקים אוטומטיים",
+      status: "success",
+      detail: `חוק מילת מפתח הכריע: ${byRule.category} › ${byRule.subCategory}`,
+      durationMs: tick(s),
+      result: {
+        category: byRule.category,
+        subCategory: byRule.subCategory,
+        confidence: byRule.confidence,
+        source: "Auto-Rule",
+      },
+    });
+  } else {
+    push({
+      method: "חוקים אוטומטיים",
+      status: "failed",
+      detail: `${AUTO_RULES.length} חוקי מילות מפתח נבדקו — אף תבנית לא תאמה את השם`,
+      durationMs: tick(s),
+    });
+  }
+
+  // 6 — שם קובץ
+  await wait(110);
+  s = performance.now();
+  if (!fileName) {
+    push({ method: "שם קובץ", status: "skipped", detail: "לא הוזן שם קובץ — הצעד דולג", durationMs: tick(s) });
+  } else {
+    const byFile = classifyByFileName(fileName);
+    if (byFile) {
+      push({
+        method: "שם קובץ",
+        status: "success",
+        detail: `התבנית "${byFile.matchedKeywords.join(", ")}" זוהתה בשם "${fileName}"`,
+        durationMs: tick(s),
+        result: {
+          category: byFile.category,
+          subCategory: byFile.subCategory,
+          confidence: byFile.confidence,
+          source: "File-Name",
+        },
+      });
+    } else {
+      push({
+        method: "שם קובץ",
+        status: "failed",
+        detail: `"${fileName}" לא הכיל אף תבנית מוכרת`,
+        durationMs: tick(s),
+      });
+    }
+  }
+
+  // 7 — מנוע AI (רב־אותות, אסינכרוני)
+  s = performance.now();
+  let aiRes: AIClassificationResult | null = null;
+  try {
+    aiRes = await classifyWithAI({
+      supplierName: supplier,
+      vatId: vatId || undefined,
+      amount: amount ?? 0,
+      fileName: fileName || undefined,
+    });
+  } catch {
+    aiRes = null;
+  }
+  if (aiRes && aiRes.confidence >= 55 && aiRes.category !== "אחר") {
+    push({
+      method: "מנוע AI",
+      status: "success",
+      detail: `${aiRes.reasoning.slice(0, 140)}`,
+      durationMs: tick(s),
+      result: {
+        category: aiRes.category,
+        subCategory: aiRes.subCategory,
+        confidence: Math.min(aiRes.confidence, 88),
+        source: "AI-Engine",
+      },
+    });
+  } else {
+    push({
+      method: "מנוע AI",
+      status: "failed",
+      detail: aiRes
+        ? `האותות לא עברו את הסף (ביטחון ${aiRes.confidence}%) — ${aiRes.reasoning.slice(0, 110)}`
+        : "מנוע ה־AI לא הצליח להריץ הסקה",
+      durationMs: tick(s),
+    });
+  }
+
+  // 8 — מקורות חיצוניים (הדמיה — דורש מפתח API לסריקה אמיתית)
+  s = performance.now();
+  await wait(320);
+  const probe = lookupSupplierWeb(supplier) ?? (vatId ? classifyByVatId(vatId) : null);
+  if (probe) {
+    push({
+      method: "מקורות חיצוניים",
+      status: "success",
+      detail: "פרופיל עסקי נמצא ברשם החברות + מאגר העוסקים (מצב הדמיה — אין מפתח Google Places)",
+      durationMs: tick(s),
+    });
+  } else {
+    push({
+      method: "מקורות חיצוניים",
+      status: "failed",
+      detail: "אין רישום ציבורי תואם · סריקה אמיתית דורשת מפתח API",
+      durationMs: tick(s),
+    });
+  }
+
+  const totalMs = Math.round(performance.now() - t0);
+  // ההכרעה הסופית: תוצאת ההצלחה הראשונה (לפי סדר העדיפויות של המנוע)
+  const verdict = steps.find((st) => st.status === "success" && st.result)?.result ?? null;
+  steps.forEach((st) =>
+    console.debug(
+      `[classify:test] ${st.method}: ${st.status.toUpperCase()} (${st.durationMs}ms) — ${st.detail}`,
+    ),
+  );
+  console.debug(
+    verdict
+      ? `[classify:test] הכרעה: ${verdict.source} › ${verdict.category} (${verdict.subCategory}) · ביטחון ${verdict.confidence}% · סה"כ ${totalMs}ms`
+      : `[classify:test] לא הושגה הכרעה — נדרשת בחירה ידנית · סה"כ ${totalMs}ms`,
+  );
+  console.groupEnd();
+
+  return { supplier, steps, final: verdict, totalMs };
 }

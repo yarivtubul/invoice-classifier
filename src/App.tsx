@@ -6,6 +6,7 @@ import WebSearchModal, { type WebApplyPayload } from "./components/WebSearchModa
 import UploadZone from "./components/UploadZone";
 import StartScreen from "./components/StartScreen";
 import ExportModal from "./components/ExportModal";
+import DiagnosticPanel from "./components/DiagnosticPanel";
 import { buildSeedRows } from "./lib/data";
 import {
   classifyRow,
@@ -747,6 +748,8 @@ export default function App() {
               clientFilter={clientFilter}
               onClientFilterChange={setClientFilter}
             />
+
+            <DiagnosticPanel rows={rows ?? []} mappings={mappings} />
 
             <footer className="anim-rise flex flex-wrap items-center justify-between gap-2 pb-4 text-[11px] text-ink-soft" style={{ animationDelay: "0.25s" }}>
               <span>
