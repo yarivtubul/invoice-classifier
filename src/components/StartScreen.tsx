@@ -11,7 +11,7 @@ interface Props {
 const STEPS = [
   {
     n: "1",
-    title: "מקליטים קובץ",
+    title: "טוענים קובץ",
     desc: "CSV או XLSX של חשבוניות — סיווגים קיימים בקובץ נשמרים כ־File-Import",
   },
   {
