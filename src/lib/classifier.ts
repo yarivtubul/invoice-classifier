@@ -20,7 +20,8 @@ export type ClassificationSource =
   | "Manual-Override"
   | "File-Import"
   | "VAT-Registry"
-  | "File-Name";
+  | "File-Name"
+  | "AI-Engine";
 
 export interface Classification {
   category: string;
@@ -788,6 +789,11 @@ export const SOURCE_META: Record<
     label: "משם הקובץ",
     chip: "bg-[#e2efe9] text-[#1f5c4d] border-[#b9d8cc]",
     dot: "bg-[#2f7d68]",
+  },
+  "AI-Engine": {
+    label: "מנוע AI",
+    chip: "bg-[#f3e9f6] text-[#6d3a80] border-[#d9c2e2]",
+    dot: "bg-[#8e4ba6]",
   },
 };
 

@@ -6,6 +6,11 @@ import {
   getWebSearchResult,
   type InvoiceRow,
 } from "../lib/classifier";
+import {
+  classifyWithAI,
+  AI_SOURCE_NAMES_HE,
+  type AIClassificationResult,
+} from "../lib/aiClassifier";
 
 export interface WebApplyPayload {
   rowId: string;
@@ -18,9 +23,19 @@ export interface WebApplyPayload {
 
 interface Props {
   row: InvoiceRow | null;
+  /** חשבוניות מסווגות בעבר של אותו ספק — משמשות את מנוע ה־AI לזיהוי דפוסי עבר */
+  history?: Array<{ category: string; subCategory: string }>;
   onClose: () => void;
   onApply: (payload: WebApplyPayload) => void;
 }
+
+const EXTERNAL_SOURCES = [
+  { name: "רשם החברות", href: "https://data.gov.il/dataset/companies-and-partnerships-register", live: true },
+  { name: "מאגר העוסקים", href: "https://www.gov.il/he/departments/israel-tax-authority", live: true },
+  { name: "Google Places", href: "https://developers.google.com/maps/documentation/places/web-service", live: false },
+  { name: "BDI", href: "https://www.bdi.co.il", live: false },
+  { name: "OpenCorporates", href: "https://opencorporates.com", live: false },
+];
 
 function Spinner({ className = "w-5 h-5" }: { className?: string }) {
   return (
@@ -42,13 +57,43 @@ function extractTags(title: string, snippet: string): string[] {
   return Array.from(new Set(words)).slice(0, 7);
 }
 
-export default function WebSearchModal({ row, onClose, onApply }: Props) {
+export default function WebSearchModal({ row, history, onClose, onApply }: Props) {
   const [phase, setPhase] = useState<"loading" | "done">("loading");
+  const [aiPhase, setAiPhase] = useState<"loading" | "done">("loading");
+  const [aiRes, setAiRes] = useState<AIClassificationResult | null>(null);
 
   useEffect(() => {
     setPhase("loading");
     const t = window.setTimeout(() => setPhase("done"), 450);
     return () => window.clearTimeout(t);
+  }, [row?.id]);
+
+  // מנוע ה־AI נאסף במקביל לתוצאת הרשת
+  useEffect(() => {
+    if (!row) return;
+    let cancelled = false;
+    setAiPhase("loading");
+    setAiRes(null);
+    (async () => {
+      const res = await classifyWithAI({
+        supplierName: row.supplierName,
+        vatId: row.vatId || undefined,
+        amount: row.totalWithVat,
+        invoiceNumber: row.invoiceNumber,
+        fileName: row.fileName,
+        emailSubject: row.emailSubject,
+        clientName: row.clientName,
+        historicalInvoices: history,
+      });
+      if (!cancelled) {
+        setAiRes(res);
+        setAiPhase("done");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row?.id]);
 
   useEffect(() => {
@@ -80,6 +125,24 @@ export default function WebSearchModal({ row, onClose, onApply }: Props) {
       confidence: learn ? 100 : 85,
       learn,
     });
+
+  const applyAi = () => {
+    if (!aiRes || aiRes.confidence <= 0) return;
+    onApply({
+      rowId: row.id,
+      supplier: row.supplierName,
+      category: aiRes.category,
+      subCategory: aiRes.subCategory,
+      confidence: Math.min(aiRes.confidence, 90),
+      learn: false,
+    });
+  };
+
+  const aiDiffersFromWeb =
+    aiPhase === "done" &&
+    aiRes !== null &&
+    aiRes.confidence > 0 &&
+    (aiRes.category !== result.suggestedCat || aiRes.subCategory !== result.suggestedSub);
 
   return (
     <AnimatePresence>
@@ -185,13 +248,13 @@ export default function WebSearchModal({ row, onClose, onApply }: Props) {
                   </div>
                 </div>
 
-                {/* המלצת המנוע */}
+                {/* המלצת מנוע הסיווג (רשת) */}
                 <div className="rounded-md border-2 border-gold-400 bg-gold-100/60 p-4">
                   <div className="flex items-center gap-2 text-[11px] font-extrabold tracking-wide text-gold-700">
                     <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M12 2 15 9l7 .8-5.2 4.7 1.5 7L12 17.8 5.7 21.5l1.5-7L2 9.8 9 9l3-7Z" />
                     </svg>
-                    המלצת מנוע הסיווג
+                    המלצה מהרשת
                   </div>
                   <div className="mt-2 flex items-center gap-2 text-lg font-extrabold text-pine-900">
                     <span className="rounded bg-pine-700 px-2.5 py-1 text-white">{result.suggestedCat}</span>
@@ -219,6 +282,124 @@ export default function WebSearchModal({ row, onClose, onApply }: Props) {
                 <p className="mt-1 text-sm text-ink-soft">{result.snippet}</p>
               </div>
             )}
+
+            {/* ======== פאנל מנוע ה־AI ======== */}
+            <div className="mt-4">
+              {aiPhase === "loading" ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#6d3a80]">
+                    <Spinner className="w-3.5 h-3.5" />
+                    ✨ מנוע ה־AI אוסף אותות — שם ספק, סכום, עבר, שם קובץ, הקשר מייל…
+                  </div>
+                  <div className="scan-loading h-16 rounded-md border border-[#d9c2e2]/70" />
+                </div>
+              ) : aiRes && aiRes.confidence > 0 ? (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3 }}
+                  className="rounded-md border-2 border-[#8e4ba6]/50 bg-[#f7eef9] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11px] font-extrabold tracking-wide text-[#6d3a80]">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 3.5 13.8 8.7 19 10.5l-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8L12 3.5Z" />
+                        <path d="M19 3.5v3M17.5 5h3" />
+                      </svg>
+                      מנוע ה־AI · הצבעה רב־אותות
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {aiRes.sources.map((s) => (
+                        <span key={s} className="rounded-full bg-[#8e4ba6] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          {AI_SOURCE_NAMES_HE[s] ?? s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-[#6d3a80] px-2.5 py-1 text-sm font-extrabold text-white">{aiRes.category}</span>
+                    <svg className="w-4 h-4 text-[#8e4ba6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M19 12H5m6-6-6 6 6 6" />
+                    </svg>
+                    <span className="rounded bg-[#d9c2e2] px-2.5 py-1 text-sm font-extrabold text-[#4a2658]">{aiRes.subCategory}</span>
+                    <span className="rounded-full border border-[#8e4ba6]/50 bg-card px-2 py-0.5 text-xs font-extrabold text-[#6d3a80] tabular-nums">
+                      ביטחון {Math.min(aiRes.confidence, 90)}%
+                    </span>
+                  </div>
+
+                  <p className="mt-2 text-[11px] leading-4 text-[#4a2658]/90">{aiRes.reasoning}</p>
+
+                  {/* פירוט אותות */}
+                  <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {aiRes.signalDetails.map((sig) => (
+                      <div
+                        key={sig.name}
+                        className={`flex items-center justify-between gap-2 rounded border px-2 py-1 text-[10px] ${
+                          sig.votedFor
+                            ? "border-[#8e4ba6]/40 bg-card/80 text-[#4a2658]"
+                            : "border-line bg-card/40 text-ink-soft"
+                        }`}
+                      >
+                        <span className="font-extrabold">{sig.nameHe}</span>
+                        <span className="tabular-nums opacity-70">{Math.round(sig.weight * 100)}%</span>
+                        <span className={`min-w-0 flex-1 truncate text-left font-bold ${sig.votedFor ? "" : "opacity-50"}`}>
+                          {sig.votedFor ?? "לא הופעל"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {aiDiffersFromWeb && (
+                    <div className="mt-2 rounded border border-warn/40 bg-[#fbeedd] px-2 py-1 text-[10px] font-bold text-warn">
+                      ⚡ המלצת ה־AI שונה מהמלצת הרשת — שווה לבדוק את שתי ההמלצות
+                    </div>
+                  )}
+
+                  <div className="mt-3 flex items-center justify-end gap-2">
+                    <button
+                      onClick={applyAi}
+                      className="rounded-md bg-[#6d3a80] px-4 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#7d4792] hover:shadow-md active:translate-y-0"
+                    >
+                      ✨ החל המלצת AI ({Math.min(aiRes.confidence, 90)}%)
+                    </button>
+                  </div>
+                </motion.div>
+              ) : (
+                <div className="rounded-md border border-dashed border-line bg-card/60 px-3 py-2 text-center text-[11px] text-ink-soft">
+                  ✨ מנוע ה־AI: לא נמצאו די אותות לסיווג — מומלץ לבחור ידנית
+                </div>
+              )}
+            </div>
+
+            {/* מקורות מידע חיצוניים */}
+            <div className="mt-4 border-t border-dashed border-line pt-3">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide text-ink-soft">
+                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z" />
+                </svg>
+                מקורות מידע חיצוניים בהדמיה
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {EXTERNAL_SOURCES.map((s) => (
+                  <a
+                    key={s.name}
+                    href={s.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition hover:-translate-y-0.5 hover:shadow-sm ${
+                      s.live
+                        ? "border-pine-300 bg-pine-50 text-pine-700 hover:bg-pine-100"
+                        : "border-line bg-card text-ink-soft hover:bg-pine-50"
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${s.live ? "bg-good" : "bg-gold-500"}`} />
+                    {s.name}
+                  </a>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* פעולות */}

@@ -427,6 +427,13 @@ function SourceIcon({ source, className = "w-3.5 h-3.5" }: { source: Classificat
           <path d="M14 3v5h5M9 13h6M9 17h4" />
         </svg>
       );
+    case "AI-Engine":
+      return (
+        <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 3.5 13.8 8.7 19 10.5l-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8L12 3.5Z" />
+          <path d="M19 3.5v3M17.5 5h3M6 18v2.5M4.75 19.25h2.5" />
+        </svg>
+      );
   }
 }
 

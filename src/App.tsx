@@ -21,6 +21,7 @@ import {
   type LearnedMapping,
 } from "./lib/classifier";
 import { normalizeVatId } from "./lib/vatMatcher";
+import { classifyWithAI } from "./lib/aiClassifier";
 import { buildInvoicesFromRecords, ImportParseError, parseInvoiceFile } from "./lib/importer";
 import { exportInvoicesToExcel, type ExportOptions } from "./lib/export";
 
@@ -314,6 +315,57 @@ export default function App() {
     [mappings, safeRows, flash, pushToast],
   );
 
+  /* ---------- מעבר מנוע ה־AI ---------- */
+
+  /** סיווג חשבוניות שנותרו ללא מענה — הסתמכות על אותות סמנטיים, סכום, דפוסי עבר והקשר */
+  const runAiPass = useCallback(
+    async (rowsNow: InvoiceRow[]) => {
+      const targets = rowsNow.filter((r) => !r.category);
+      if (targets.length === 0) return;
+      const results = await Promise.all(
+        targets.map(async (r) => ({
+          row: r,
+          res: await classifyWithAI({
+            supplierName: r.supplierName,
+            vatId: r.vatId || undefined,
+            amount: r.totalWithVat,
+            invoiceNumber: r.invoiceNumber,
+            fileName: r.fileName,
+            emailSubject: r.emailSubject,
+            clientName: r.clientName,
+            historicalInvoices: rowsNow
+              .filter((o) => o.supplierName === r.supplierName && o.category && o.id !== r.id)
+              .map((o) => ({ category: o.category, subCategory: o.subCategory })),
+          }),
+        })),
+      );
+      const upgrades = results.filter(
+        (x) => x.res.confidence >= 55 && x.res.category && x.res.category !== "אחר",
+      );
+      if (upgrades.length === 0) return;
+      const byId = new Map(upgrades.map((u) => [u.row.id, u.res]));
+      setRows((prev) =>
+        prev
+          ? prev.map((r) => {
+              const res = byId.get(r.id);
+              return res
+                ? {
+                    ...r,
+                    category: res.category,
+                    subCategory: res.subCategory,
+                    confidence: Math.min(res.confidence, 88),
+                    source: "AI-Engine" as const,
+                  }
+                : r;
+            })
+          : prev,
+      );
+      flash(upgrades.map((u) => u.row.id));
+      pushToast("ok", `🤖 מנוע ה־AI סיווג ${upgrades.length} חשבוניות נוספות`);
+    },
+    [flash, pushToast],
+  );
+
   /* ---------- ייצוא לאקסל ---------- */
 
   const handleExport = useCallback(
@@ -366,8 +418,15 @@ export default function App() {
       setBulkOpen(false);
       flash(affectedIds);
       pushToast("ok", `סווגו ${affectedIds.length} חשבוניות ונשמרו ${payload.length} מיפויים במילון`);
+
+      // מה שהחיפוש לא מצא — מנוע ה־AI מנסה לסווג לפי אותות פנימיים
+      const projected = safeRows.map((r) => {
+        const p = idToApply.get(r.id);
+        return p ? { ...r, category: p.category, subCategory: p.subCategory, confidence: p.confidence, source: p.source } : r;
+      });
+      void runAiPass(projected);
     },
-    [mappings, flash, pushToast],
+    [mappings, safeRows, flash, pushToast, runAiPass],
   );
 
   const runBulkSearch = useCallback(async () => {
@@ -458,13 +517,15 @@ export default function App() {
           "ok",
           `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart}${vatPart}${filePart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
         );
+        // מנוע ה־AI מנסה לסווג את מה שנותר ללא מענה
+        void runAiPass(built);
       } catch (e) {
         pushToast("warn", e instanceof Error ? e.message : "שגיאה בטעינת הקובץ");
       } finally {
         setParsing(false);
       }
     },
-    [parsing, mappings, replaceDataset, flash, pushToast],
+    [parsing, mappings, replaceDataset, flash, pushToast, runAiPass],
   );
 
   const loadSample = useCallback(() => {
@@ -478,7 +539,9 @@ export default function App() {
         Object.keys(mappings).length > 0 ? " — מילון הלמידה הוחל על הספקים המוכרים" : ""
       }`,
     );
-  }, [mappings, replaceDataset, flash, pushToast]);
+    // מנוע ה־AI מנסה לסווג את מה שנותר ללא מענה
+    void runAiPass(merged);
+  }, [mappings, replaceDataset, flash, pushToast, runAiPass]);
 
   const handleClearClick = useCallback(() => {
     if (!armClear) {
@@ -527,6 +590,17 @@ export default function App() {
   const clients = useMemo(
     () => Array.from(new Set(safeRows.map((r) => r.clientName).filter((c) => c && c !== "—"))).sort((a, b) => a.localeCompare(b, "he")),
     [safeRows],
+  );
+
+  /** דפוסי עבר של הספק הנבדק בחיפוש החי — ניזונים למנוע ה־AI */
+  const searchHistory = useMemo(
+    () =>
+      searchRow
+        ? safeRows
+            .filter((r) => r.supplierName === searchRow.supplierName && r.category && r.id !== searchRow.id)
+            .map((r) => ({ category: r.category, subCategory: r.subCategory }))
+        : [],
+    [searchRow, safeRows],
   );
 
   const supplierCounts = useMemo(() => {
@@ -675,7 +749,7 @@ export default function App() {
 
             <footer className="anim-rise flex flex-wrap items-center justify-between gap-2 pb-4 text-[11px] text-ink-soft" style={{ animationDelay: "0.25s" }}>
               <span>
-                מקור: VAT-Registry · Auto-Rule · File-Name · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import
+                מקור: VAT-Registry · Auto-Rule · File-Name · AI-Engine · Web-Lookup · Learned-Manual · Learned-Manual-Updated · Learned-Web · Manual-Override · File-Import
               </span>
               <span className="font-bold text-pine-600">הנתונים נשמרים מקומית בדפדפן · ע.מ. משמש כמפתח ראשי</span>
             </footer>
@@ -702,7 +776,12 @@ export default function App() {
       )}
 
       {searchRow && (
-        <WebSearchModal row={searchRow} onClose={() => setSearchRow(null)} onApply={handleWebApply} />
+        <WebSearchModal
+          row={searchRow}
+          history={searchHistory}
+          onClose={() => setSearchRow(null)}
+          onApply={handleWebApply}
+        />
       )}
 
       <ExportModal
