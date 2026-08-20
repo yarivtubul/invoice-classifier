@@ -436,6 +436,36 @@ const REAL_SUPPLIER_MAPPINGS: Record<
     suggestedCat: "תקשורת",
     suggestedSub: "סלולר ואינטרנט",
   },
+  "הגרעין": {
+    title: "הגרעין - רשת מחשבים וציוד היקפי",
+    snippet: "רשת חנויות למחשבים, ציוד היקפי, קונסולות ומוצרי אלקטרוניקה",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  "ז.ק. 2 שושי קריסטל": {
+    title: "שושי קריסטל - כלי קריסטל ומתנות",
+    snippet: "כלי קריסטל, זכוכית, מתנות ואביזרים לבית ולמשרד",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "אביזרים וטקסטיל",
+  },
+  "המרכז לעזרי שליחות - מ.ל.ש.": {
+    title: "מ.ל.ש - המרכז לעזרי שליחות",
+    snippet: "שירותי שליחויות, הפצה ולוגיסטיקה לעסקים ומוסדות",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "דואר ומשלוחים",
+  },
+  "יוניברסל מוטורס": {
+    title: "יוניברסל מוטורס - יבואנית רכב",
+    snippet: "יבוא ושיווק רכבים, מרכזי שירות, מוסכים וחלפים",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "מוסך ותיקונים",
+  },
+  "איתוראן": {
+    title: "איתוראן - איתור ומיגון רכבים",
+    snippet: "מערכות איתור, מיגון וטלמטיקה לרכבים פרטיים ומסחריים",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "איתור ומעקב",
+  },
   "באג מולטיסיסטם": {
     title: "באג - מחשבים וציוד היקפי",
     snippet: "רשת חנויות למחשבים, ציוד היקפי ופתרונות IT",
@@ -480,6 +510,81 @@ const REAL_SUPPLIER_MAPPINGS: Record<
   },
 };
 
+// ---------------- זיהוי ספקים עמיד לשיבושים (Fuzzy) ----------------
+
+/**
+ * נרמול שם ספק להשוואה: מסיר סיומות משפטיות (בע"מ/בע״מ/Ltd/Inc),
+ * מרכאות וגרשיים, סימני פיסוק ושנים — כך ששמות עם כתיב חלופי יזוהו.
+ */
+export function normalizeSupplierName(raw: string): string {
+  return (raw ?? "")
+    .replace(/[״"׳'`]/g, "")
+    .replace(/[().,\-–—_/\\:;[\]{}]/g, " ")
+    .replace(/בע״מ|בע"מ|בעמ|בע"ם/g, " ")
+    .replace(/\b(ltd|limited|llc|inc|corp|pbc|co)\b/gi, " ")
+    .replace(/\b(19|20)\d{2}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * ציון דמיון בין שני שמות מנורמלים:
+ * 1. התאמה מלאה → 1
+ * 2. הכלה (שם אחד בתוך השני) עם יחס אורך סביר → 0.95
+ * 3. חפיפת טוקנים (F-score) → מעל 0.66 נחשב להתאמה
+ */
+function fuzzyScore(query: string, candidate: string): number {
+  if (!query || !candidate) return 0;
+  if (query === candidate) return 1;
+  if (query.includes(candidate) || candidate.includes(query)) {
+    const shorter = Math.min(query.length, candidate.length);
+    const longer = Math.max(query.length, candidate.length);
+    if (shorter / longer >= 0.6) return 0.95;
+  }
+  const qt = new Set(query.split(" ").filter((t) => t.length > 1));
+  const ct = new Set(candidate.split(" ").filter((t) => t.length > 1));
+  if (qt.size <= 1 || ct.size === 0) return 0; // שם קצר מדי — דורש התאמה מדויקת
+  let inter = 0;
+  qt.forEach((t) => {
+    if (ct.has(t)) inter += 1;
+  });
+  if (inter === 0) return 0;
+  const recall = inter / qt.size;
+  const precision = inter / ct.size;
+  return (2 * recall * precision) / (recall + precision);
+}
+
+type SupplierWebData = {
+  title: string;
+  snippet: string;
+  suggestedCat: string;
+  suggestedSub: string;
+};
+
+/**
+ * חיפוש ספק במאגר האינטרנט: תחילה התאמה מדויקת, ואם לא נמצאה —
+ * התאמה מעורפלת עמידה לסיומות, מרכאות וטוקנים עודפים.
+ */
+export function lookupSupplierWeb(
+  supplier: string,
+): { key: string; viaFuzzy: boolean; data: SupplierWebData } | null {
+  const exact = REAL_SUPPLIER_MAPPINGS[supplier];
+  if (exact) return { key: supplier, viaFuzzy: false, data: exact };
+
+  const nq = normalizeSupplierName(supplier);
+  if (!nq) return null;
+  let best: { key: string; score: number } | null = null;
+  for (const key of Object.keys(REAL_SUPPLIER_MAPPINGS)) {
+    const score = fuzzyScore(nq, normalizeSupplierName(key));
+    if (score >= 0.66 && (!best || score > best.score)) {
+      best = { key, score };
+    }
+  }
+  if (!best) return null;
+  return { key: best.key, viaFuzzy: true, data: REAL_SUPPLIER_MAPPINGS[best.key] };
+}
+
 // ---------------- חוקים אוטומטיים (Auto-Rule) ----------------
 
 interface AutoRule {
@@ -494,6 +599,9 @@ const AUTO_RULES: AutoRule[] = [
   { pattern: /דלק|סונול|פז\s/, category: "הוצאות רכב", sub: "דלק", confidence: 74 },
   { pattern: /פנגו|חניה/, category: "הוצאות רכב", sub: "חניה", confidence: 75 },
   { pattern: /טקסי|גטאקסי|מוניות|הסעות/, category: "הוצאות רכב", sub: "מוניות והסעות", confidence: 72 },
+  { pattern: /איתוראן|איתור|ituran|טלמטיקה|מיגון רכב/i, category: "הוצאות רכב", sub: "איתור ומעקב", confidence: 80 },
+  { pattern: /מוטורס|מכוניות|יבואנית רכב|motors/i, category: "הוצאות רכב", sub: "מוסך ותיקונים", confidence: 74 },
+  { pattern: /שליחויות|שליח|courier|delivery/i, category: "הוצאות משרד", sub: "דואר ומשלוחים", confidence: 76 },
   { pattern: /מוסך/, category: "הוצאות רכב", sub: "מוסך ותיקונים", confidence: 76 },
   { pattern: /קאר ווש|שטיפת רכב/, category: "הוצאות רכב", sub: "שטיפת רכב", confidence: 70 },
   { pattern: /משרד התחבורה|רישוי|אגרות/, category: "הוצאות רכב", sub: "אגרות ורישוי", confidence: 82 },
@@ -615,10 +723,27 @@ export function classifyRow(
   }
   const vatHit = vatId ? classifyByVatId(vatId) : null;
   if (vatHit) {
+    console.info(`[classify] "${supplier}" → VAT-Registry (${vatHit.cat} › ${vatHit.sub})`);
     return { category: vatHit.cat, subCategory: vatHit.sub, confidence: 97, source: "VAT-Registry" };
   }
+  // מאגר אינטליגנציית הספקים — התאמה מעורפלת עמידה לסיומות ולכתיב חלופי
+  const webHit = lookupSupplierWeb(supplier);
+  if (webHit) {
+    console.info(
+      `[classify] "${supplier}" → Web-Lookup${webHit.viaFuzzy ? ` (fuzzy ≈ "${webHit.key}")` : ""} (${webHit.data.suggestedCat} › ${webHit.data.suggestedSub})`,
+    );
+    return {
+      category: webHit.data.suggestedCat,
+      subCategory: webHit.data.suggestedSub,
+      confidence: 88,
+      source: "Web-Lookup",
+    };
+  }
   const byName = autoClassify(supplier);
-  if (byName) return byName;
+  if (byName) {
+    console.info(`[classify] "${supplier}" → Auto-Rule (${byName.category} › ${byName.subCategory})`);
+    return byName;
+  }
   const byFile = fileName ? classifyByFileName(fileName) : null;
   if (byFile) {
     return {
@@ -701,15 +826,16 @@ export function mockWebSearch(supplier: string): Promise<WebResult> {
   const delay = 260 + Math.random() * 460;
   return new Promise((resolve) => {
     window.setTimeout(() => {
-      const hit = REAL_SUPPLIER_MAPPINGS[supplier];
+      // זיהוי עמיד: תחילה התאמה מדויקת, ואם לא — התאמה מעורפלת
+      const hit = lookupSupplierWeb(supplier);
       if (hit) {
-        resolve({ supplier, found: true, ...hit });
+        resolve({ supplier, found: true, ...hit.data });
       } else {
         resolve({
           supplier,
           found: false,
           title: `${supplier} — אין תוצאות מהימנות`,
-          snippet: "לא נמצא מידע ציבורי מספק על הספק. מומלץ לסווג ידנית.",
+          snippet: "לא נמצא מידע ציבורי מספק על הספק. מומלץ לבדוק את המלצת מנוע ה־AI או לסווג ידנית.",
           suggestedCat: "הוצאות משרד",
           suggestedSub: "שירותים כלליים",
         });
@@ -725,14 +851,20 @@ export function getWebSearchResult(supplierName: string): {
   suggestedCat: string;
   suggestedSub: string;
   found: boolean;
+  /** השם הקנוני במאגר — כשההתאמה הושגה דרך זיהוי מעורפל */
+  matchedAlias?: string;
 } {
-  const mapping = REAL_SUPPLIER_MAPPINGS[supplierName];
-  if (mapping) {
-    return { ...mapping, found: true };
+  const hit = lookupSupplierWeb(supplierName);
+  if (hit) {
+    return {
+      ...hit.data,
+      found: true,
+      matchedAlias: hit.viaFuzzy ? hit.key : undefined,
+    };
   }
   return {
     title: "לא נמצא מידע",
-    snippet: "לא נמצא מידע על ספק זה במאגר. מומלץ לסווג ידנית.",
+    snippet: "לא נמצא מידע על ספק זה במאגר. מומלץ לבדוק את המלצת מנוע ה־AI למטה או לסווג ידנית.",
     suggestedCat: "לא ידוע",
     suggestedSub: "דורש בדיקה",
     found: false,

@@ -179,6 +179,31 @@ const INDUSTRY_KEYWORDS: Record<
     subCategory: "AI/SaaS",
     keywords: ["software", "תוכנה", "saas", "cloud", "app", "דיגיטל", "אינטגרציה טכנולוגית"],
   },
+  vehicleTracking: {
+    category: "הוצאות רכב",
+    subCategory: "איתור ומעקב",
+    keywords: ["איתוראן", "איתור", "ituran", "טלמטיקה", "מיגון", "איתורן", "gps"],
+  },
+  motors: {
+    category: "הוצאות רכב",
+    subCategory: "מוסך ותיקונים",
+    keywords: ["מוטורס", "motors", "יבואנית רכב", "מכוניות", "אוטו", "רכב חדש"],
+  },
+  courier: {
+    category: "הוצאות משרד",
+    subCategory: "דואר ומשלוחים",
+    keywords: ["שליחויות", "שליח", "courier", "delivery", "משלוחים", "מ.ל.ש", "עזרי שליחות"],
+  },
+  gifts: {
+    category: "הוצאות משרד",
+    subCategory: "אביזרים וטקסטיל",
+    keywords: ["קריסטל", "crystal", "מתנות", "gifts", "שושי"],
+  },
+  computerStore: {
+    category: "ציוד משרדי",
+    subCategory: "מחשבים וציוד",
+    keywords: ["גרעין", "מחשבים", "מחשב", "computer", "אלקטרוניקה"],
+  },
   furniture: {
     category: "הוצאות משרד",
     subCategory: "ריהוט משרדי",

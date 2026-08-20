@@ -20,6 +20,7 @@ export interface ImportStats {
   learned: number;
   auto: number;
   vat: number;
+  web: number;
   fileNameHits: number;
   unclassified: number;
   skipped: number;
@@ -300,6 +301,7 @@ export function buildInvoicesFromRecords(
     learned: 0,
     auto: 0,
     vat: 0,
+    web: 0,
     fileNameHits: 0,
     unclassified: 0,
     skipped: 0,
@@ -331,6 +333,7 @@ export function buildInvoicesFromRecords(
       if (classification.source === null) stats.unclassified += 1;
       else if (classification.source === "Auto-Rule") stats.auto += 1;
       else if (classification.source === "VAT-Registry") stats.vat += 1;
+      else if (classification.source === "Web-Lookup") stats.web += 1;
       else if (classification.source === "File-Name") stats.fileNameHits += 1;
       else stats.learned += 1;
     }

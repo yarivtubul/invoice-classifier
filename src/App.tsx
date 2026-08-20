@@ -511,11 +511,12 @@ export default function App() {
         flash(built.map((r) => r.id));
         const learnedPart = stats.learned > 0 ? `, ${stats.learned} ממילון הלמידה` : "";
         const vatPart = stats.vat > 0 ? `, ${stats.vat} זוהו לפי ע.מ.` : "";
+        const webPart = stats.web > 0 ? `, ${stats.web} ממאגר הספקים` : "";
         const filePart = stats.fileNameHits > 0 ? `, ${stats.fileNameHits} משמות הקבצים` : "";
         const skippedPart = stats.skipped > 0 ? ` · ${stats.skipped} שורות דולגו (ללא ספק)` : "";
         pushToast(
           "ok",
-          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart}${vatPart}${filePart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
+          `נטענו ${stats.total} חשבוניות מ־${file.name} · ${stats.fromFile} סווגו מהקובץ, ${stats.auto} אוטומטית${learnedPart}${vatPart}${webPart}${filePart} · ${stats.unclassified} דורשות בדיקה${skippedPart}`,
         );
         // מנוע ה־AI מנסה לסווג את מה שנותר ללא מענה
         void runAiPass(built);

@@ -48,6 +48,7 @@ export const CATEGORIES: CategoryOption[] = [
       { value: "שטיפת רכב", label: "שטיפת רכב" },
       { value: "מוניות והסעות", label: "מוניות והסעות" },
       { value: "דלק תעשייתי", label: "דלק תעשייתי" },
+      { value: "איתור ומעקב", label: "איתור ומעקב" },
     ],
   },
   {

@@ -266,6 +266,11 @@ export default function WebSearchModal({ row, history, onClose, onApply }: Props
                       {row.supplierName.replace(/[^\p{L}\p{N}]+/gu, "-").toLowerCase()}.co.il
                     </span>
                   </div>
+                  {result.matchedAlias && result.matchedAlias !== row.supplierName && (
+                    <div className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-gold-400 bg-gold-100 px-2 py-0.5 text-[10px] font-bold text-gold-700">
+                      🔎 זוהה לפי שם דומה: {result.matchedAlias}
+                    </div>
+                  )}
                   <div className="mt-1 text-base font-extrabold text-[#1a4c8b]">{result.title}</div>
                   <div className="mt-1 text-sm leading-5 text-ink-soft">{result.snippet}</div>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
