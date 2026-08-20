@@ -1,0 +1,841 @@
+// ============================================================
+// מנוע הסיווג — קטגוריות, חוקים אוטומטיים, מילון למידה, מרשם ע.מ.,
+// חיפוש אינטרנט (מדומה) וניתוח שם קובץ
+// ============================================================
+
+import {
+  CATEGORIES as CATEGORY_TREE,
+  getAllCategoryValues,
+  getSubCategories,
+} from "./categories";
+import { classifyByVatId, normalizeVatId } from "./vatMatcher";
+import { classifyByFileName } from "./fileClassifier";
+
+export type ClassificationSource =
+  | "Auto-Rule"
+  | "Web-Lookup"
+  | "Learned-Manual"
+  | "Learned-Manual-Updated"
+  | "Learned-Web"
+  | "Manual-Override"
+  | "File-Import"
+  | "VAT-Registry"
+  | "File-Name";
+
+export interface Classification {
+  category: string;
+  subCategory: string;
+  confidence: number; // 0 = לא סווג
+  source: ClassificationSource | null;
+}
+
+export interface InvoiceRow extends Classification {
+  id: string;
+  fileNumber: string;
+  receivedDate: string; // ISO
+  fileName: string;
+  emailSubject: string;
+  clientName: string;
+  note: string;
+  status: string;
+  note2: string;
+  invoiceNumber: string;
+  invoiceDate: string; // ISO
+  totalWithVat: number;
+  currency: string;
+  supplierName: string;
+  supplierVatId: string;
+  /** מזהה עוסק מנורמל (ספרות בלבד) — המפתח הראשי לזיהוי הספק */
+  vatId: string;
+  allocationNumber: string;
+  journalEntry: string;
+}
+
+export interface LearnedMapping {
+  category: string;
+  subCategory: string;
+  source: Exclude<ClassificationSource, "Auto-Rule">;
+  updatedAt: string; // ISO
+}
+
+export interface WebResult {
+  supplier: string;
+  found: boolean;
+  title: string;
+  snippet: string;
+  suggestedCat: string;
+  suggestedSub: string;
+}
+
+// ---------------- קטגוריות ותתי-קטגוריות (נגזרות מהמקור הקנוני categories.ts) ----------------
+
+export const CATEGORIES: Record<string, string[]> = Object.fromEntries(
+  CATEGORY_TREE.map((c) => [c.value, getSubCategories(c.value).map((s) => s.value)]),
+);
+
+export const CATEGORY_NAMES: string[] = getAllCategoryValues();
+
+// ---------------- מיפוי ספקים אמיתי (חיפוש אינטרנט מדומה) ----------------
+
+const REAL_SUPPLIER_MAPPINGS: Record<
+  string,
+  { title: string; snippet: string; suggestedCat: string; suggestedSub: string }
+> = {
+  "נברשות חדרה לייט דיזיין": {
+    title: "נברשות חדרה - חנות תאורה",
+    snippet: "גופי תאורה מודרניים ועיצוב תאורה לבית ולעסק",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "תאורה ועיצוב",
+  },
+  "גשמיות ורוחניות": {
+    title: "גשמיות ורוחניות - מתנות ויהדות",
+    snippet: "ספרי קודש, מתנות יהודיות, מזוזות ותשמישי קדושה",
+    suggestedCat: "תרומות",
+    suggestedSub: "מוסדות תורה",
+  },
+  'אתרוג משה - רפואה ופסיכותרפיה בע"מ': {
+    title: "אתרוג משה - קליניקה לפסיכותרפיה",
+    snippet: "טיפולים פסיכולוגיים וייעוץ רגשי פרטני",
+    suggestedCat: "בריאות",
+    suggestedSub: "טיפול פסיכולוגי",
+  },
+  'סתיו אל ניהול והשקעות בע"מ הבית הטכני': {
+    title: "הבית הטכני - ניהול ואחזקה",
+    snippet: "ניהול ואחזקה טכנית של מבני מגורים ומסחר",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "ניהול בניין",
+  },
+  "אלון ירושלמי": {
+    title: "אלון ירושלמי - קבלן בניין",
+    snippet: "עבודות בניין, שיפוצים, איטום ונגרות",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "שיפוצים ובניין",
+  },
+  'ג\'יטי גטאקסי סיסטמס בע"מ': {
+    title: "Gett - מוניות ושירותי הסעה",
+    snippet: "אפליקציה להזמנת מוניות, שליחויות והסעות עסקיות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "מוניות והסעות",
+  },
+  'דלקלומט בע"מ': {
+    title: "דלקלומט - תחנת דלק",
+    snippet: "רשת תחנות דלק וחנויות נוחות ברחבי ישראל",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'הוט מובייל בע"מ': {
+    title: "HOT Mobile - תקשורת סלולרית",
+    snippet: "שירותי סלולר, אינטרנט וטלוויזיה",
+    suggestedCat: "תקשורת",
+    suggestedSub: "סלולר ואינטרנט",
+  },
+  "Anthropic, PBC": {
+    title: "Anthropic - AI Safety Company",
+    snippet: "Developing Claude AI assistant and safe artificial intelligence systems",
+    suggestedCat: "תוכנה",
+    suggestedSub: "AI/SaaS",
+  },
+  "נטי אלול מוסט": {
+    title: "נטי אלול מוסט - מוסד תורני",
+    snippet: "מוסד חינוכי תורני ללימודי קודש ומקצועות החול",
+    suggestedCat: "תרומות",
+    suggestedSub: "מוסדות תורה",
+  },
+  'דור אלון ניהול מתחמים קמעונאיים בע"מ': {
+    title: "דור אלון - תחנות דלק וקמעונאות",
+    snippet: "רשת תחנות דלק וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'באג מולטיסיסטם בע"מ': {
+    title: "באג - מחשבים וציוד היקפי",
+    snippet: "רשת חנויות למחשבים, ציוד היקפי ופתרונות IT",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  'קאבר שופ בע"מ': {
+    title: "Cover Shop - כיסויים ואביזרים",
+    snippet: "חנות לכיסויי ריהוט, טקסטיל ואביזרי בית",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "אביזרים וטקסטיל",
+  },
+  'חברת דואר ישראל בע"מ': {
+    title: "דואר ישראל - שירותי דואר ולוגיסטיקה",
+    snippet: "שירותי משלוחים, דואר רשום ולוגיסטיקה",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "דואר ומשלוחים",
+  },
+  'שטייגן בהיכלי תורה בע"מ': {
+    title: "שטייגן בהיכלי תורה - מוסד תורני",
+    snippet: "מוסד לימודי תורני וחינוכי",
+    suggestedCat: "תרומות",
+    suggestedSub: "מוסדות תורה",
+  },
+  'ספר לכל שיווק והפצה בע"מ': {
+    title: "ספר לכל - הפצת ספרים",
+    snippet: "חברת הפצה ושיווק של ספרי קודש וספרות תורנית",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "ספרות והדפסה",
+  },
+  "אנגאו (אלי) פקדו מיזוג אוויר": {
+    title: "אנגאו מיזוג אוויר - טכנאי מזגנים",
+    snippet: "התקנה, תיקון ואחזקת מערכות מיזוג אוויר",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "מיזוג אוויר",
+  },
+  'ברסיס פסטנרס בע"מ': {
+    title: "Bersis Fasteners - אביזרי חיבור",
+    snippet: "ייצור ושיווק של ברגים, אומים ואביזרי חיבור תעשייתיים",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "אביזרי בניין",
+  },
+  "תחנת דיזול חדרה": {
+    title: "תחנת דיזול חדרה - דלק לתעשייה",
+    snippet: "תחנת תדלוק לדלקים תעשייתיים ודיזול",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק תעשייתי",
+  },
+  'קאר ווש מרקט בע"מ': {
+    title: "Car Wash Market - שטיפת רכב",
+    snippet: "שירותי שטיפת רכב וניקוי פנים וחוץ",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "שטיפת רכב",
+  },
+  "עמית אחזקה וגינון": {
+    title: "עמית אחזקה וגינון - שירותי אחזקה",
+    snippet: "אחזקת מבנים, גינון וניקיון",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "גינון ואחזקה",
+  },
+  "איוב זידאן חומרי בניין בע''מ": {
+    title: "איוב זידאן - חומרי בניין",
+    snippet: "אספקת חומרי בניין, ציוד וכלי עבודה",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "חומרי בניין",
+  },
+  "סונול": {
+    title: "סונול - תחנות דלק ואנרגיה",
+    snippet: "רשת תחנות דלק, אנרגיה ירוקה וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'א.ד טקסי (2013) בע"מ': {
+    title: "א.ד טקסי - שירותי מוניות",
+    snippet: "שירותי הסעה ומוניות בחדרה והסביבה",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "מוניות והסעות",
+  },
+  'אר אם אלקטרוניקס בע"מ': {
+    title: "RM Electronics - ציוד אלקטרוני",
+    snippet: "ייבוא ושיווק של ציוד אלקטרוני ורכיבים",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "אלקטרוניקה",
+  },
+  'קפה זיכרון בע"מ': {
+    title: "Cafe Zichron - בית קפה ומסעדה",
+    snippet: "בית קפה, מסעדה ואירועים בזכרון יעקב",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  "כרמל מוצרים טבעיים": {
+    title: "כרמל מוצרים טבעיים - מזון בריאות",
+    snippet: "ייצור ושיווק של מוצרי מזון טבעיים ואורגניים",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "מזון ובריאות",
+  },
+  "מוסך וחשמליה נוף הכרמל": {
+    title: "מוסך נוף הכרמל - תיקוני רכב",
+    snippet: "מוסך מורשה לתיקוני רכב, חשמל ומיזוג",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "מוסך ותיקונים",
+  },
+  "מור השתלמות": {
+    title: "מור השתלמות - קרן השתלמות",
+    snippet: "ניהול קרנות השתלמות ופנסיה לעצמאים ושכירים",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "השתלמות ופנסיה",
+  },
+  'מור גמל ופנסיה בע"מ': {
+    title: "מור גמל ופנסיה - ביטוח פנסיוני",
+    snippet: "ניהול ביטוח פנסיוני, גמל וקרנות השתלמות",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "השתלמות ופנסיה",
+  },
+  "ר.ח לשיווק": {
+    title: "ר.ח לשיווק - חברת שיווק",
+    snippet: "שיווק והפצה של מוצרים שונים",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "שיווק והפצה",
+  },
+  'לביא את לביא רו"ח': {
+    title: "לביא את לביא - משרד רואי חשבון",
+    snippet: "שירותי ראיית חשבון, ייעוץ מס וביקורת",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "שירותי ראיית חשבון",
+  },
+  'אילנס קפה בע"מ': {
+    title: "Ilans Coffee - רשת בתי קפה",
+    snippet: "רשת בתי קפה ומאפיות",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  'הלל יפה קופי בע"מ': {
+    title: "Hillel Yaffe Coffee - בית קפה",
+    snippet: "בית קפה ומסעדה באזור חיפה",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  "גל רושנרוז": {
+    title: "גל רושנרוז - עצמאי/עסק",
+    snippet: "עסק עצמאי (יש לבדוק סיווג ידנית)",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "שירותים כלליים",
+  },
+  "גיא בגינה": {
+    title: "גיא בגינה - עיצוב גינות",
+    snippet: "עיצוב, הקמה ואחזקת גינות ונוף",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "גינון ואחזקה",
+  },
+  'אלון חברה לדלק בע"מ': {
+    title: "אלון דלק - רשת תחנות דלק",
+    snippet: "רשת תחנות דלק וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'קיי.אס.פי. חדרה מזרח בע"מ': {
+    title: "KSP Hadera - מחשבים וציוד",
+    snippet: "רשת חנויות למחשבים וציוד היקפי",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  'אייבורי מחשבים בע"מ': {
+    title: "Ivory Computers - ציוד מחשוב",
+    snippet: "ייבוא ושיווק של ציוד מחשוב ופתרונות IT",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  "חי מינס": {
+    title: "חי מינס - עצמאי/עסק",
+    snippet: "עסק עצמאי (יש לבדוק סיווג ידנית)",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "שירותים כלליים",
+  },
+  'אברהם עמרם ובניו בע"מ': {
+    title: "אברהם עמרם - קבלנות בניין",
+    snippet: "עבודות בניין, שיפוצים וקבלנות",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "שיפוצים ובניין",
+  },
+  "זיל הזול מקרו": {
+    title: "Zil HaZol Macro - סיטונאות מזון",
+    snippet: "סיטונאות מזון ומוצרי צריכה",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "מזון וצריכה",
+  },
+  'שטראוס מים בע"מ': {
+    title: "Strauss Water - פתרונות מים",
+    snippet: "ברדי מים, מסננים ופתרונות שתייה",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "מים ושתייה",
+  },
+  'דינמיקה רשת חנויות תקשורת בע"מ': {
+    title: "Dinamica - חנויות תקשורת",
+    snippet: "רשת חנויות לסלולר, אינטרנט וטלוויזיה",
+    suggestedCat: "תקשורת",
+    suggestedSub: "סלולר ואינטרנט",
+  },
+  "ImagineArt, Inc DBA Chatly": {
+    title: "ImagineArt / Chatly - AI Art Tool",
+    snippet: "AI-powered art generation and creative tools",
+    suggestedCat: "תוכנה",
+    suggestedSub: "AI/SaaS",
+  },
+  'הראל חברה לביטוח בע"מ': {
+    title: "Harel Insurance - חברת ביטוח",
+    snippet: "ביטוח רכב, דירה, בריאות וחיים",
+    suggestedCat: "ביטוח",
+    suggestedSub: "ביטוח רכב",
+  },
+  "טאחא ליזמות ודלקים בעמ": {
+    title: "Taha Entrepreneurship & Fuels",
+    snippet: "יזמות בתחום הדלקים ואנרגיה",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  "סניף חדרה": {
+    title: "סניף חדרה - סניף בנק/דואר",
+    snippet: "סניף מקומי בחדרה (יש לבדוק סיווג ידנית)",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "בנקאות/דואר",
+  },
+  'סד"ש חדרה בע"מ': {
+    title: "Sadash Hadera - שירותי דואר",
+    snippet: "שירותי דואר, שליחויות ולוגיסטיקה בחדרה",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "דואר ומשלוחים",
+  },
+  "שוורץ איגנט": {
+    title: "Dr. Ignatz Schwarz - רופא/מקצוען",
+    snippet: "שירותים רפואיים או מקצועיים (יש לבדוק סיווג ידנית)",
+    suggestedCat: "בריאות",
+    suggestedSub: "שירותים רפואיים",
+  },
+  'פנגו פיי אנד גו בע"מ': {
+    title: "Pango Pay & Go - חניה דיגיטלית",
+    snippet: "אפליקציה לתשלום חניה דיגיטלי",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "חניה",
+  },
+  "מאיר ילנה": {
+    title: "Dr. Yelena Meir - רופאה",
+    snippet: "שירותים רפואיים / פתולוגיה",
+    suggestedCat: "בריאות",
+    suggestedSub: "שירותים רפואיים",
+  },
+  'שניידר פתרונות מחשוב בע"מ': {
+    title: "Schneider Computing Solutions",
+    snippet: "פתרונות מחשוב, שרתים ותשתיות IT",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  "ידיעות אחרונות": {
+    title: "Yedioth Ahronoth - עיתון ומדיה",
+    snippet: "עיתון יומי, פלטפורמת חדשות ומדיה דיגיטלית",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "מנויים ומדיה",
+  },
+  "ריווחית תכנות עסקי 1999 בע''מ": {
+    title: "Rivhit Business Programming",
+    snippet: "פיתוח תוכנה עסקית ופתרונות ERP",
+    suggestedCat: "תוכנה",
+    suggestedSub: "תוכנה עסקית",
+  },
+  "משרד התחבורה והבטיחות בדרכים": {
+    title: "Ministry of Transport - Government",
+    snippet: "אגרות רישוי, ביטוח חובה ושירותי תחבורה ממשלתיים",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "אגרות ורישוי",
+  },
+  "עמותת להושיט יד": {
+    title: "Lahoshit Yad Association - Charity",
+    snippet: "עמותה למתן סיוע ותרומות לקהילה",
+    suggestedCat: "תרומות",
+    suggestedSub: "עמותות וסיוע",
+  },
+  'התותח אביזרי מיזוג ומזגנים בע"מ': {
+    title: "HaTotach AC Accessories",
+    snippet: "אביזרים, חלפים והתקנת מערכות מיזוג אוויר",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "מיזוג אוויר",
+  },
+  'גולן טלקום בע"מ': {
+    title: "Golan Telecom - ספקית תקשורת",
+    snippet: "שירותי סלולר, אינטרנט וטלוויזיה",
+    suggestedCat: "תקשורת",
+    suggestedSub: "סלולר ואינטרנט",
+  },
+  "באג מולטיסיסטם": {
+    title: "באג - מחשבים וציוד היקפי",
+    snippet: "רשת חנויות למחשבים, ציוד היקפי ופתרונות IT",
+    suggestedCat: "ציוד משרדי",
+    suggestedSub: "מחשבים וציוד",
+  },
+  "דור אלון ניהול מתחמים קמעונאיים בעמ": {
+    title: "דור אלון - תחנות דלק וקמעונאות",
+    snippet: "רשת תחנות דלק וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'דור אלון ניהול מתחמים קמעונאים בע"מ': {
+    title: "דור אלון - תחנות דלק וקמעונאות",
+    snippet: "רשת תחנות דלק וחנויות נוחות",
+    suggestedCat: "הוצאות רכב",
+    suggestedSub: "דלק",
+  },
+  'קפה זכרון בע"מ': {
+    title: "Cafe Zichron - בית קפה ומסעדה",
+    snippet: "בית קפה, מסעדה ואירועים בזכרון יעקב",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  'נספרסו ישראל בע"מ': {
+    title: "Nespresso Israel - קפה ומכונות",
+    snippet: "מכונות קפה, קפסולות ואביזרים",
+    suggestedCat: "הוצאות משרד",
+    suggestedSub: "כיבוד וקפה",
+  },
+  "Fast Servers": {
+    title: "Fast Servers - אחסון ושרתים",
+    snippet: "שירותי אחסון אתרים ושרתים וירטואליים",
+    suggestedCat: "תוכנה",
+    suggestedSub: "שרתים ואחסון",
+  },
+  'מושב עין עירון מושב עובדים להתיישבות שיתופית בע"מ': {
+    title: "מושב עין עירון - אגודה שיתופית",
+    snippet: "מושב שיתופי, חקלאות ואחזקה",
+    suggestedCat: "הוצאות אחזקה",
+    suggestedSub: "אחזקת מבנים",
+  },
+};
+
+// ---------------- חוקים אוטומטיים (Auto-Rule) ----------------
+
+interface AutoRule {
+  pattern: RegExp;
+  category: string;
+  sub: string;
+  confidence: number;
+}
+
+const AUTO_RULES: AutoRule[] = [
+  { pattern: /דיזול/, category: "הוצאות רכב", sub: "דלק תעשייתי", confidence: 66 },
+  { pattern: /דלק|סונול|פז\s/, category: "הוצאות רכב", sub: "דלק", confidence: 74 },
+  { pattern: /פנגו|חניה/, category: "הוצאות רכב", sub: "חניה", confidence: 75 },
+  { pattern: /טקסי|גטאקסי|מוניות|הסעות/, category: "הוצאות רכב", sub: "מוניות והסעות", confidence: 72 },
+  { pattern: /מוסך/, category: "הוצאות רכב", sub: "מוסך ותיקונים", confidence: 76 },
+  { pattern: /קאר ווש|שטיפת רכב/, category: "הוצאות רכב", sub: "שטיפת רכב", confidence: 70 },
+  { pattern: /משרד התחבורה|רישוי|אגרות/, category: "הוצאות רכב", sub: "אגרות ורישוי", confidence: 82 },
+  { pattern: /ליסינג|השכרת רכב/, category: "הוצאות רכב", sub: "ליסינג והשכרה", confidence: 78 },
+  { pattern: /מיזוג|מזגן/, category: "הוצאות אחזקה", sub: "מיזוג אוויר", confidence: 78 },
+  { pattern: /גינון|גינה|גנן/, category: "הוצאות אחזקה", sub: "גינון ואחזקה", confidence: 73 },
+  { pattern: /חומרי בניין/, category: "הוצאות אחזקה", sub: "חומרי בניין", confidence: 74 },
+  { pattern: /בניין|שיפוצ|קבלן|איטום/, category: "הוצאות אחזקה", sub: "שיפוצים ובניין", confidence: 71 },
+  { pattern: /ניקיון|פוליש/, category: "הוצאות אחזקה", sub: "ניקיון", confidence: 72 },
+  { pattern: /הדברה/, category: "הוצאות אחזקה", sub: "הדברה", confidence: 76 },
+  { pattern: /מעלית/, category: "הוצאות אחזקה", sub: "מעליות", confidence: 78 },
+  { pattern: /אבטחה|שמירה/, category: "הוצאות אחזקה", sub: "אבטחה", confidence: 68 },
+  { pattern: /תאורה|נברשות|לייט/, category: "ציוד משרדי", sub: "תאורה ועיצוב", confidence: 77 },
+  { pattern: /מחשב|אלקטרוניק/, category: "ציוד משרדי", sub: "מחשבים וציוד", confidence: 74 },
+  { pattern: /מדפסת|סורק/, category: "ציוד משרדי", sub: "מדפסות וסורקים", confidence: 74 },
+  { pattern: /סלולר|טלקום|תקשורת|דינמיקה|הוט/, category: "תקשורת", sub: "סלולר ואינטרנט", confidence: 76 },
+  { pattern: /דומיין|אחסון אתר/, category: "תקשורת", sub: "דומיינים ואחסון", confidence: 74 },
+  { pattern: /תכנות|תוכנה/, category: "תוכנה", sub: "תוכנה עסקית", confidence: 68 },
+  { pattern: /אנטי וירוס|סייבר|אבטחת מידע/, category: "תוכנה", sub: "אבטחת מידע", confidence: 78 },
+  { pattern: /רפוא|פסיכ|קליניק/, category: "בריאות", sub: "טיפול פסיכולוגי", confidence: 62 },
+  { pattern: /שיניים/, category: "בריאות", sub: "שיניים", confidence: 78 },
+  { pattern: /אופטיק|משקפיים/, category: "בריאות", sub: "ראייה ואופטיקה", confidence: 78 },
+  { pattern: /ביטוח לאומי/, category: "מיסים ואגרות", sub: "ביטוח לאומי", confidence: 82 },
+  { pattern: /מס הכנסה|רשות המסים/, category: "מיסים ואגרות", sub: "מס הכנסה", confidence: 78 },
+  { pattern: /הלוואה|משכנתא|ריבית/, category: "הלוואות ומימון", sub: "ריבית", confidence: 76 },
+  { pattern: /משכורת|תלוש/, category: "משכורות ושכר", sub: "שכר עובדים", confidence: 70 },
+  { pattern: /מלון|צימר/, category: "נסיעות ולינה", sub: "מלונות", confidence: 76 },
+  { pattern: /טיסה|ארקיע|אל על|ישראייר/, category: "נסיעות ולינה", sub: "טיסות", confidence: 78 },
+  { pattern: /רכבת|אגד/, category: "נסיעות ולינה", sub: "רכבות ואוטובוסים", confidence: 72 },
+  { pattern: /קורס|סדנה|כנס/, category: "הדרכה והשתלמויות", sub: "קורסים", confidence: 66 },
+  { pattern: /הראל|ביטוח/, category: "ביטוח", sub: "ביטוח רכב", confidence: 58 },
+  { pattern: /שכירות|שכר דירה/, category: "הוצאות משרד", sub: "שכירות", confidence: 84 },
+  { pattern: /פרסום|גוגל|פייסבוק|אינסטגרם|דיגיטל/, category: "הוצאות משרד", sub: "פרסום ודיגיטל", confidence: 74 },
+  { pattern: /עורך דין|עו"ד|ייעוץ משפטי/, category: "הוצאות משרד", sub: "ייעוץ משפטי", confidence: 78 },
+  { pattern: /ריהוט|כיסא|שולחן/, category: "הוצאות משרד", sub: "ריהוט משרדי", confidence: 70 },
+  { pattern: /קפה|קופי/, category: "הוצאות משרד", sub: "כיבוד וקפה", confidence: 71 },
+  { pattern: /דואר/, category: "הוצאות משרד", sub: "דואר ומשלוחים", confidence: 75 },
+  { pattern: /מים/, category: "הוצאות משרד", sub: "מים ושתייה", confidence: 69 },
+  { pattern: /ידיעות|עיתון/, category: "הוצאות משרד", sub: "מנויים ומדיה", confidence: 72 },
+  { pattern: /עמותת|להושיט|תרומה/, category: "תרומות", sub: "עמותות וסיוע", confidence: 80 },
+];
+
+export function autoClassify(supplier: string): Classification | null {
+  for (const rule of AUTO_RULES) {
+    if (rule.pattern.test(supplier)) {
+      return {
+        category: rule.category,
+        subCategory: rule.sub,
+        confidence: rule.confidence,
+        source: "Auto-Rule",
+      };
+    }
+  }
+  return null;
+}
+
+export const UNCLASSIFIED: Classification = {
+  category: "",
+  subCategory: "",
+  confidence: 0,
+  source: null,
+};
+
+// ---------------- מילון למידה (localStorage) ----------------
+
+const STORAGE_KEY = "learned_mappings";
+
+export function loadMappings(): Record<string, LearnedMapping> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, LearnedMapping>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveMappings(mappings: Record<string, LearnedMapping>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(mappings));
+  } catch {
+    /* storage unavailable — ממשיכים בלי שמירה */
+  }
+}
+
+export function clearMappings(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* noop */
+  }
+}
+
+// ---------------- שרשרת הסיווג ----------------
+
+/**
+ * סיווג שורה לפי סדר עדיפויות:
+ * 1. מילון למידה (החלטה מפורשת של המשתמש) — נבדק גם מול השם הקנוני מהמרשם
+ * 2. מרשם מזהי עוסק (VAT) — מפתח ראשי, עמיד לשיבושי כתיב בשם הספק
+ * 3. חוקים אוטומטיים לפי מילות מפתח בשם
+ * 4. ניתוח שם הקובץ המקורי (fallback אחרון)
+ * 5. לא מסווג
+ */
+export function classifyRow(
+  supplier: string,
+  mappings: Record<string, LearnedMapping>,
+  vatId?: string,
+  fileName?: string,
+): Classification {
+  const learned = resolveLearned(supplier, mappings, vatId);
+  if (learned) {
+    return {
+      category: learned.category,
+      subCategory: learned.subCategory,
+      confidence: learned.source === "Web-Lookup" ? 92 : 100,
+      source: learned.source,
+    };
+  }
+  const vatHit = vatId ? classifyByVatId(vatId) : null;
+  if (vatHit) {
+    return { category: vatHit.cat, subCategory: vatHit.sub, confidence: 97, source: "VAT-Registry" };
+  }
+  const byName = autoClassify(supplier);
+  if (byName) return byName;
+  const byFile = fileName ? classifyByFileName(fileName) : null;
+  if (byFile) {
+    return {
+      category: byFile.category,
+      subCategory: byFile.subCategory,
+      confidence: byFile.confidence,
+      source: "File-Name",
+    };
+  }
+  return { ...UNCLASSIFIED };
+}
+
+/** איתור מיפוי נלמד: לפי שם הספק, ואם לא נמצא — לפי השם הקנוני שמזוהה דרך ע.מ. */
+function resolveLearned(
+  supplier: string,
+  mappings: Record<string, LearnedMapping>,
+  vatId?: string,
+): LearnedMapping | undefined {
+  if (mappings[supplier]) return mappings[supplier];
+  if (vatId) {
+    const canonical = classifyByVatId(vatId)?.supplierName;
+    if (canonical && canonical !== supplier && mappings[canonical]) return mappings[canonical];
+  }
+  return undefined;
+}
+
+/** האם המקור נובע מהחלטת משתמש (ולא מסיווג מכונה)? */
+export function isUserTouchedSource(source: ClassificationSource | null): boolean {
+  return (
+    source === "Learned-Manual" ||
+    source === "Learned-Manual-Updated" ||
+    source === "Learned-Web" ||
+    source === "Manual-Override" ||
+    source === "File-Import"
+  );
+}
+
+/**
+ * סיווג חשבונית בודדת:
+ * קטגוריה קיימת (למשל File-Import מהקובץ המקורי) נשמרת כפי שהיא.
+ */
+export function classifyInvoice(
+  row: InvoiceRow,
+  mappings: Record<string, LearnedMapping>,
+): InvoiceRow {
+  if (row.category) return row;
+  // תאימות לאחור: שורות ישנות ללא vatId — מנרמלים מהשדה הגולמי
+  const vid = row.vatId || normalizeVatId(row.supplierVatId);
+  return { ...row, vatId: vid, ...classifyRow(row.supplierName, mappings, vid, row.fileName) };
+}
+
+/**
+ * איחוד חשבוניות עם מילון הלמידה:
+ * ספק שקיים במילון → המיפוי הנלמד גובר על הסיווג האוטומטי (אך לא על File-Import).
+ */
+export function mergeWithLearnedMappings(
+  invoices: InvoiceRow[],
+  learnedMappings: Record<string, LearnedMapping>,
+): InvoiceRow[] {
+  return invoices.map((row) => {
+    if (row.source === "File-Import") return row;
+    const vid = row.vatId || normalizeVatId(row.supplierVatId);
+    // המיפוי הנלמד נבדק גם מול השם הקנוני שזוהה דרך ע.מ. (עמיד לשיבושי כתיב)
+    const learned = resolveLearned(row.supplierName, learnedMappings, vid);
+    if (!learned) return row;
+    return {
+      ...row,
+      vatId: vid,
+      category: learned.category,
+      subCategory: learned.subCategory,
+      confidence: learned.source === "Web-Lookup" ? 92 : 100,
+      source: learned.source,
+    };
+  });
+}
+
+// ---------------- חיפוש אינטרנט מדומה ----------------
+
+export function mockWebSearch(supplier: string): Promise<WebResult> {
+  const delay = 260 + Math.random() * 460;
+  return new Promise((resolve) => {
+    window.setTimeout(() => {
+      const hit = REAL_SUPPLIER_MAPPINGS[supplier];
+      if (hit) {
+        resolve({ supplier, found: true, ...hit });
+      } else {
+        resolve({
+          supplier,
+          found: false,
+          title: `${supplier} — אין תוצאות מהימנות`,
+          snippet: "לא נמצא מידע ציבורי מספק על הספק. מומלץ לסווג ידנית.",
+          suggestedCat: "הוצאות משרד",
+          suggestedSub: "שירותים כלליים",
+        });
+      }
+    }, delay);
+  });
+}
+
+/** חיפוש סינכרוני במאגר הספקים — מחזיר תוצאה מיידית ללא השהיה */
+export function getWebSearchResult(supplierName: string): {
+  title: string;
+  snippet: string;
+  suggestedCat: string;
+  suggestedSub: string;
+  found: boolean;
+} {
+  const mapping = REAL_SUPPLIER_MAPPINGS[supplierName];
+  if (mapping) {
+    return { ...mapping, found: true };
+  }
+  return {
+    title: "לא נמצא מידע",
+    snippet: "לא נמצא מידע על ספק זה במאגר. מומלץ לסווג ידנית.",
+    suggestedCat: "לא ידוע",
+    suggestedSub: "דורש בדיקה",
+    found: false,
+  };
+}
+
+// ---------------- עזרי תצוגה ----------------
+
+export const SOURCE_META: Record<
+  ClassificationSource,
+  { label: string; chip: string; dot: string }
+> = {
+  "Auto-Rule": {
+    label: "חוק אוטומטי",
+    chip: "bg-pine-100 text-pine-700 border-pine-200",
+    dot: "bg-pine-500",
+  },
+  "Web-Lookup": {
+    label: "חיפוש אינטרנט",
+    chip: "bg-[#e3edf1] text-[#20556b] border-[#bcd4dd]",
+    dot: "bg-[#3d7d95]",
+  },
+  "Learned-Manual": {
+    label: "נלמד ידנית",
+    chip: "bg-gold-100 text-gold-700 border-gold-300",
+    dot: "bg-gold-500",
+  },
+  "Learned-Manual-Updated": {
+    label: "עודכן מהמילון",
+    chip: "bg-[#f5ead0] text-[#7a5a12] border-[#e3cf9a]",
+    dot: "bg-[#b8860b]",
+  },
+  "Learned-Web": {
+    label: "נלמד מהאינטרנט",
+    chip: "bg-[#e3e9f5] text-[#2c4a8a] border-[#bccbe8]",
+    dot: "bg-[#4a6db5]",
+  },
+  "Manual-Override": {
+    label: "עקיפה ידנית",
+    chip: "bg-[#f4e5dd] text-[#8a4a22] border-[#e0c1ae]",
+    dot: "bg-[#c06a35]",
+  },
+  "File-Import": {
+    label: "מהקובץ המקורי",
+    chip: "bg-[#eae7dd] text-[#5d5748] border-[#d5d0bf]",
+    dot: "bg-[#8a826c]",
+  },
+  "VAT-Registry": {
+    label: "מרשם ע.מ.",
+    chip: "bg-[#eae6f3] text-[#5b4678] border-[#cdc3e0]",
+    dot: "bg-[#7a5fa0]",
+  },
+  "File-Name": {
+    label: "משם הקובץ",
+    chip: "bg-[#e2efe9] text-[#1f5c4d] border-[#b9d8cc]",
+    dot: "bg-[#2f7d68]",
+  },
+};
+
+export function confidenceTone(value: number): "good" | "warn" | "bad" {
+  if (value >= 90) return "good";
+  if (value >= 60) return "warn";
+  return "bad";
+}
+
+const TONE_STYLES: Record<
+  "good" | "warn" | "bad",
+  { pill: string; bar: string; text: string }
+> = {
+  good: { pill: "bg-[#e4f2e7] border-[#b7dcc0]", bar: "bg-good", text: "text-good" },
+  warn: { pill: "bg-[#fbeedd] border-[#ecd0a8]", bar: "bg-warn", text: "text-warn" },
+  bad: { pill: "bg-[#f9e4e2] border-[#eec0bb]", bar: "bg-bad", text: "text-bad" },
+};
+
+export function toneStyles(tone: "good" | "warn" | "bad") {
+  return TONE_STYLES[tone];
+}
+
+export function formatILS(value: number): string {
+  return new Intl.NumberFormat("he-IL", {
+    style: "currency",
+    currency: "ILS",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+export function formatAmount(value: number, currency: string): string {
+  if (currency === "ILS") return formatILS(value);
+  const symbol = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency + " ";
+  return (
+    symbol +
+    new Intl.NumberFormat("he-IL", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value)
+  );
+}
+
+/** DD.MM.YYYY — ריק → מקף, לא תקין → מוחזר כפי שהוא */
+export function formatDate(dateStr: string): string {
+  if (!dateStr) return "—";
+  const clean = dateStr.includes("T") ? dateStr.slice(0, 10) : dateStr;
+  const d = new Date(clean + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+}
