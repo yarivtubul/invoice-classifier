@@ -11,6 +11,13 @@ import {
   AI_SOURCE_NAMES_HE,
   type AIClassificationResult,
 } from "../lib/aiClassifier";
+import {
+  lookupExternalSources,
+  getSourceDef,
+  QUERYABLE_SOURCE_IDS,
+  type SourceLookupResult,
+  type BusinessProfile,
+} from "../lib/externalSources";
 
 export interface WebApplyPayload {
   rowId: string;
@@ -28,14 +35,6 @@ interface Props {
   onClose: () => void;
   onApply: (payload: WebApplyPayload) => void;
 }
-
-const EXTERNAL_SOURCES = [
-  { name: "רשם החברות", href: "https://data.gov.il/dataset/companies-and-partnerships-register", live: true },
-  { name: "מאגר העוסקים", href: "https://www.gov.il/he/departments/israel-tax-authority", live: true },
-  { name: "Google Places", href: "https://developers.google.com/maps/documentation/places/web-service", live: false },
-  { name: "BDI", href: "https://www.bdi.co.il", live: false },
-  { name: "OpenCorporates", href: "https://opencorporates.com", live: false },
-];
 
 function Spinner({ className = "w-5 h-5" }: { className?: string }) {
   return (
@@ -88,6 +87,36 @@ export default function WebSearchModal({ row, history, onClose, onApply }: Props
       if (!cancelled) {
         setAiRes(res);
         setAiPhase("done");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row?.id]);
+
+  // סריקת מקורות מידע חיצוניים — רשם החברות, מאגר העוסקים, Google Places, BDI, OpenCorporates
+  const [srcResults, setSrcResults] = useState<SourceLookupResult[]>([]);
+  const [srcProfile, setSrcProfile] = useState<BusinessProfile | null>(null);
+  const [srcPhase, setSrcPhase] = useState<"loading" | "done">("loading");
+
+  useEffect(() => {
+    if (!row) return;
+    let cancelled = false;
+    setSrcResults([]);
+    setSrcProfile(null);
+    setSrcPhase("loading");
+    (async () => {
+      const { results, profile } = await lookupExternalSources(
+        row.supplierName,
+        row.vatId || undefined,
+        (r) => {
+          if (!cancelled) setSrcResults((prev) => [...prev, r]);
+        },
+      );
+      if (!cancelled) {
+        setSrcProfile(profile);
+        setSrcPhase("done");
       }
     })();
     return () => {
@@ -372,33 +401,135 @@ export default function WebSearchModal({ row, history, onClose, onApply }: Props
               )}
             </div>
 
-            {/* מקורות מידע חיצוניים */}
+            {/* רשת מקורות מידע חיצוניים — סריקה חיה */}
             <div className="mt-4 border-t border-dashed border-line pt-3">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide text-ink-soft">
-                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z" />
-                </svg>
-                מקורות מידע חיצוניים בהדמיה
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide text-ink-soft">
+                  <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z" />
+                  </svg>
+                  רשת מקורות מידע חיצוניים
+                </div>
+                <span className="font-display text-base text-pine-500 tabular-nums">
+                  {srcPhase === "loading"
+                    ? `סורק ${srcResults.length}/${QUERYABLE_SOURCE_IDS.length}…`
+                    : `${srcResults.filter((r) => r.status === "found").length} מתוך ${QUERYABLE_SOURCE_IDS.length} מקורות מצאו מידע`}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {EXTERNAL_SOURCES.map((s) => (
-                  <a
-                    key={s.name}
-                    href={s.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition hover:-translate-y-0.5 hover:shadow-sm ${
-                      s.live
-                        ? "border-pine-300 bg-pine-50 text-pine-700 hover:bg-pine-100"
-                        : "border-line bg-card text-ink-soft hover:bg-pine-50"
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${s.live ? "bg-good" : "bg-gold-500"}`} />
-                    {s.name}
-                  </a>
-                ))}
-              </div>
+
+              <ul className="space-y-1">
+                {QUERYABLE_SOURCE_IDS.map((id, idx) => {
+                  const def = getSourceDef(id);
+                  const res = srcResults.find((r) => r.sourceId === id);
+                  const isScanning = srcPhase === "loading" && !res;
+                  if (!def) return null;
+                  return (
+                    <motion.li
+                      key={id}
+                      initial={{ opacity: 0, x: -8 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: idx * 0.06, duration: 0.2 }}
+                      className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 transition-colors ${
+                        res?.status === "found"
+                          ? "border-pine-200 bg-pine-50/70"
+                          : "border-line/70 bg-card/60"
+                      }`}
+                    >
+                      <span className="mt-0.5 shrink-0">
+                        {isScanning ? (
+                          <Spinner className="w-3.5 h-3.5 text-pine-500" />
+                        ) : res?.status === "found" ? (
+                          <svg className="w-3.5 h-3.5 text-good" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m4 12.5 5 5L20 6.5" />
+                          </svg>
+                        ) : (
+                          <svg className="w-3.5 h-3.5 text-line" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                            <path d="M5 12h14" />
+                          </svg>
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <a
+                            href={def.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] font-extrabold text-pine-700 underline-offset-2 hover:underline"
+                          >
+                            {def.name}
+                          </a>
+                          <span className="rounded-full border border-line bg-card px-1.5 text-[9px] font-bold text-ink-soft">
+                            {def.status === "live" ? "מקוון" : def.status === "simulated" ? "מדומה" : "מתוכנן"} · {def.cost}
+                          </span>
+                        </div>
+                        <div className="text-[10px] leading-4 text-ink-soft">
+                          {isScanning ? "שולף נתונים…" : res ? res.detail : def.fields.slice(0, 2).join(" · ")}
+                        </div>
+                      </div>
+                    </motion.li>
+                  );
+                })}
+              </ul>
+
+              {/* פרופיל עסקי משולב */}
+              {srcPhase === "done" && srcProfile && Object.keys(srcProfile).length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.25 }}
+                  className="mt-2 rounded-md border-2 border-pine-300 bg-pine-50/70 p-3"
+                >
+                  <div className="mb-1.5 text-[10px] font-extrabold tracking-wide text-pine-700">
+                    פרופיל עסקי משולב מהמקורות החיצוניים
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {srcProfile.legalStatus && (
+                      <span className="rounded-full border border-pine-300 bg-card px-2 py-0.5 text-[10px] font-bold text-pine-800">
+                        סטטוס: {srcProfile.legalStatus}
+                      </span>
+                    )}
+                    {srcProfile.businessType && (
+                      <span className="rounded-full border border-pine-300 bg-card px-2 py-0.5 text-[10px] font-bold text-pine-800">
+                        {srcProfile.businessType}
+                      </span>
+                    )}
+                    {srcProfile.registrationYear && (
+                      <span className="rounded-full border border-pine-300 bg-card px-2 py-0.5 text-[10px] font-bold text-pine-800">
+                        נרשמה {srcProfile.registrationYear}
+                      </span>
+                    )}
+                    {srcProfile.placesType && (
+                      <span className="rounded-full border border-gold-400 bg-gold-100 px-2 py-0.5 text-[10px] font-bold text-gold-700">
+                        Google: {srcProfile.placesType}
+                      </span>
+                    )}
+                    {srcProfile.creditGrade && (
+                      <span className="rounded-full border border-[#bccbe8] bg-[#e3e9f5] px-2 py-0.5 text-[10px] font-bold text-[#2c4a8a]">
+                        BDI: דירוג {srcProfile.creditGrade}
+                      </span>
+                    )}
+                    {srcProfile.jurisdiction && (
+                      <span className="rounded-full border border-line bg-card px-2 py-0.5 text-[10px] font-bold text-ink-soft" dir="ltr">
+                        {srcProfile.jurisdiction}
+                      </span>
+                    )}
+                    {srcProfile.industryCode && (
+                      <span
+                        className="rounded-full border-2 border-pine-600 bg-pine-700 px-2 py-0.5 font-mono text-[10px] font-extrabold text-pine-50"
+                        title={srcProfile.industryCode.label}
+                      >
+                        {srcProfile.industryCode.code} · {srcProfile.industryCode.label}
+                      </span>
+                    )}
+                  </div>
+                  {srcProfile.activity && (
+                    <div className="mt-1.5 text-[10px] leading-4 text-ink-soft">
+                      פעילות עיקרית: {srcProfile.activity}
+                    </div>
+                  )}
+                </motion.div>
+              )}
             </div>
           </div>
 
