@@ -84,6 +84,37 @@ const FILE_KEYWORD_RULES: FileRule[] = [
     subCategory: "תרופות ובריאות",
     confidence: 90,
   },
+  // קניות — רכישות מלאי וחומרים למכירה/לייצור (COGS)
+  {
+    keywords: ["מלאי", "inventory", "סחורה", "merchandise", "סיטונאי", "wholesale", "stock"],
+    category: "קניות",
+    subCategory: "מלאי למכירה",
+    confidence: 88,
+  },
+  {
+    keywords: ["חומרי גלם", "raw materials", "raw_materials", "חומר גלם"],
+    category: "קניות",
+    subCategory: "חומרי גלם",
+    confidence: 90,
+  },
+  {
+    keywords: ["אריזות", "אריזה", "packaging", "cartons", "קרטונים"],
+    category: "קניות",
+    subCategory: "אריזות ואריזה",
+    confidence: 85,
+  },
+  {
+    keywords: ["מכונות", "machinery", "machine", "ציוד ייצור", "production"],
+    category: "קניות",
+    subCategory: "ציוד ומכונות",
+    confidence: 82,
+  },
+  {
+    keywords: ["ירקות", "vegetables", "פירות", "produce", "משק חקלאי", "תוצרת חקלאית"],
+    category: "קניות",
+    subCategory: "מזון למכירה",
+    confidence: 85,
+  },
   // מסעדות וכיבוד
   {
     keywords: ["מסעדה", "restaurant", "קפה", "cafe", "coffee", "כיבוד", "food", "זומטו", "wolt", "תן ביס"],

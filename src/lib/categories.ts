@@ -16,6 +16,25 @@ export interface SubCategoryOption {
 
 export const CATEGORIES: CategoryOption[] = [
   {
+    // רכישות מלאי וחומרים למכירה או לייצור — Cost of Goods Sold
+    value: "קניות",
+    label: "קניות",
+    subCategories: [
+      { value: "חומרי בניין", label: "חומרי בניין" },
+      { value: "חומרי גלם", label: "חומרי גלם" },
+      { value: "מלאי למכירה", label: "מלאי למכירה" },
+      { value: "מזון למכירה", label: "מזון למכירה" },
+      { value: "ציוד ומכונות", label: "ציוד ומכונות" },
+      { value: "אביזרים וחלפים", label: "אביזרים וחלפים" },
+      { value: "אריזות ואריזה", label: "אריזות ואריזה" },
+      { value: "דלק למכירה", label: "דלק למכירה" },
+      { value: "מוצרים חקלאיים", label: "מוצרים חקלאיים" },
+      { value: "טקסטיל ובדים", label: "טקסטיל ובדים" },
+      { value: "כימיקלים", label: "כימיקלים" },
+      { value: "קניות כלליות", label: "קניות כלליות" },
+    ],
+  },
+  {
     value: "הוצאות רכב",
     label: "הוצאות רכב",
     subCategories: [

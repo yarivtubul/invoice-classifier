@@ -168,6 +168,12 @@ const INDUSTRY_KEYWORDS: Record<
     subCategory: "דואר ומשלוחים",
     keywords: ["דואר", "משלוח", "שליחויות", "courier", "shipping", "לוגיסטיקה"],
   },
+  purchases: {
+    // רכישות מלאי וחומרים למכירה/לייצור — COGS
+    category: "קניות",
+    subCategory: "מלאי למכירה",
+    keywords: ["מלאי", "סחורה", "סיטונאי", "סיטונאות", "חומרי גלם", "אריזות", "מחסן סחורות", "inventory", "wholesale", "raw materials", "merchandise", "packaging"],
+  },
   software: {
     category: "תוכנה",
     subCategory: "AI/SaaS",
